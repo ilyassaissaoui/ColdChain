@@ -1,0 +1,27 @@
+{
+  "name": "coldchain-expo",
+  "version": "1.0.0",
+  "private": true,
+  "main": "index.js",
+  "scripts": {
+    "start": "expo start",
+    "test": "node --test tests/*.test.mjs",
+    "check": "expo export --platform android"
+  },
+  "dependencies": {
+    "expo": "~57.0.33",
+    "expo-asset": "~57.0.21",
+    "expo-audio": "~57.0.0",
+    "expo-build-properties": "~57.0.23",
+    "expo-constants": "~57.0.24",
+    "expo-device": "~57.0.2",
+    "expo-file-system": "~57.0.7",
+    "expo-modules-core": "~57.0.26",
+    "expo-notifications": "~57.0.25",
+    "expo-secure-store": "~57.0.4",
+    "expo-status-bar": "~57.0.1",
+    "expo-task-manager": "~57.0.23",
+    "react": "19.2.3",
+    "react-native": "0.86.3"
+  }
+}

@@ -1,0 +1,11 @@
+.venv/
+venv/
+.idea/
+__pycache__/
+*.pyc
+db.sqlite3
+demo*.sqlite3
+.local-key
+project/local_settings.py
+staticfiles/
+node_modules/

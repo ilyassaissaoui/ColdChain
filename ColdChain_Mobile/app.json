@@ -1,0 +1,15 @@
+{
+  "expo": {
+    "name": "Cold Chain Alarme",
+    "slug": "coldchain-eheim",
+    "version": "2.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "android": { "package": "ma.eheim.coldchain.expo" },
+    "plugins": [
+      ["expo-notifications", { "sounds": ["./assets/alarme.wav"], "defaultChannel": "coldchain-alarm" }],
+      "expo-secure-store",
+      ["expo-build-properties", { "android": { "usesCleartextTraffic": true } }]
+    ]
+  }
+}
