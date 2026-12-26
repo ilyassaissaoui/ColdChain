@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { alertIdFrom, describeDuration, hasActiveAlarm, isStale, severity } from "../src/alarm.mjs";
+import { alertIdFrom, describeDuration, describeReception, hasActiveAlarm, isStale, severity } from "../src/alarm.mjs";
 
 test("alertIdFrom lit l'identifiant quelle que soit la forme de la charge utile", () => {
   const data = { kind: "alarm", alert_id: 7, incident_id: 3 };
@@ -32,10 +32,17 @@ test("alarme active seulement s'il reste une alerte non acquittée", () => {
   assert.equal(hasActiveAlarm(undefined), false);
 });
 
-test("donnée ancienne au-delà de 45 min, durées lisibles", () => {
+test("donnée ancienne au-delà de 60 min, durées lisibles", () => {
   assert.equal(isStale({ age_minutes: 20 }), false);
-  assert.equal(isStale({ age_minutes: 46 }), true);
+  assert.equal(isStale({ age_minutes: 61 }), true);
   assert.equal(isStale(null), true);
   assert.equal(describeDuration(59), "59 min");
   assert.equal(describeDuration(601), "10 h 01");
+});
+
+test("coches de réception : seules les personnes non atteintes sont signalées", () => {
+  const missing = ["acked", "seen", "received", "sent", "sending", "failed", "none"].filter((state) => describeReception({ state }).missing);
+  assert.deepEqual(missing, ["sent", "sending", "failed", "none"]);
+  assert.equal(describeReception({ state: "sent" }).tick, "✓");
+  assert.equal(describeReception({ state: "received" }).tick, "✓✓");
 });

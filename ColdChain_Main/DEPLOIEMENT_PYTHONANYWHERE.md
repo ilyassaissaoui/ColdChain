@@ -38,8 +38,8 @@ une mesure rejouée plus tard serait donc mal datée. Le PC et Mosquitto doivent
 
 ## Escalade sans tâche permanente (compte gratuit)
 
-`/api/tick/` exécute exactement ce que fait `watch` : vérifier les échéances 1 h / 2 h, puis envoyer les notifications.
-Un service de ping externe l'appelle chaque minute ; l'escalade, les relances de l'alarme du téléphone (toutes les 2 min tant que l'alerte n'est pas acquittée)
+`/api/tick/` exécute exactement ce que fait `watch` : vérifier que le nœud répond, faire avancer les rappels et l'escalade, puis envoyer les notifications.
+Un service de ping externe l'appelle chaque minute ; l'escalade, les relances de l'alarme du téléphone (toutes les 20 min tant que l'alerte n'est pas acquittée)
 et l'envoi des notifications fonctionnent donc même si personne n'ouvre le tableau de bord.
 Chaque niveau reste enregistré une seule fois (contrainte unique en base, déjà testée).
 
@@ -76,7 +76,7 @@ export COLD_HOSTS='VOTRE_NOM.pythonanywhere.com'
 
 ~~~bash
 python manage.py migrate
-python manage.py setup_monitor         # recopier les 4 mots de passe affichés
+python manage.py setup_monitor         # recopier les 3 mots de passe affichés
 python manage.py collectstatic --noinput
 ~~~
 
@@ -127,7 +127,7 @@ Le service push Expo ne demande aucune variable d'environnement ; `EXPO_ACCESS_T
 ## Démonstration : horloge accélérée uniquement en local
 
 L'horloge de démonstration (`COLD_DEMO=1`, commande `advance`) est volontairement désactivée en production.
-Le scénario 1 h / 2 h / 10 h se montre donc **sur le PC** ; la version hébergée sert à montrer l'acquisition réelle
+Le scénario d'escalade et des 10 h se montre donc **sur le PC** ; la version hébergée sert à montrer l'acquisition réelle
 (simulateur ou ESP), le tableau de bord, les graphiques, les exports et l'accès par plusieurs comptes.
 
 ## Sources consultées

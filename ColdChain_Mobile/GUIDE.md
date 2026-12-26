@@ -5,28 +5,36 @@
 | Onglet | Rôle |
 |---|---|
 | **Alarme** | Dernière mesure et son ancienneté, incident en cours (rouge au-delà de 10 h), alertes qui vous sont adressées avec le bouton **Acquitter** et un champ **Note**. |
-| **Équipe** | Conversation ouverte entre l'administrateur et les 3 opérateurs (sur téléphone et sur le tableau de bord web). |
+| **Conversations** | Liste des conversations, celle de l'incident en cours en premier. Les anciennes restent lisibles. Conversation entre l'administrateur et les opérateurs, ouverte uniquement pendant un incident (sur téléphone et sur le tableau de bord web). |
 | **Vérifier** | État réel des réglages du téléphone et bouton **alarme d'essai** pour tester avant d'en avoir besoin. |
 
-Application ouverte : sonnerie en boucle + vibration jusqu'à l'acquittement. Application fermée ou téléphone verrouillé :
-le serveur envoie une notification push sur un canal Android « Alarme » (importance maximale, flux audio *alarme*,
-visible écran verrouillé, demande de passer outre « Ne pas déranger »), **relancée toutes les 2 minutes tant que l'alerte
-n'est pas acquittée**, puis escalade vers l'opérateur 2 (1 h) et 3 (2 h).
+## Comment le téléphone sonne (Android)
 
-## Ce que le serveur peut prouver, et ce qu'il ne peut pas
+Le serveur envoie un message prioritaire qui réveille l'application, **même fermée et téléphone verrouillé**. Elle allume l'écran,
+affiche l'écran d'alarme rouge, fait vibrer et sonne en boucle au volume maximal de l'alarme. Le son s'arrête quand :
+- on appuie sur **Couper le son** ou **Ouvrir l'alerte** ;
+- quelqu'un de l'équipe prend l'alerte en charge, ou la température redevient normale ;
+- 10 minutes passent sans réponse. Le serveur relance ensuite toutes les 20 minutes, puis prévient le supérieur
+  (après 4 rappels) et l'administrateur (après 8).
 
-| Information affichée dans le journal | Fiabilité |
+**Téléphone complètement éteint, sans réseau ou en mode avion : aucune application ne peut le faire sonner.** Le message attend
+jusqu'à 24 h ; au retour du téléphone (rallumé et déverrouillé une fois), il sonne seulement si l'alerte est toujours en cours.
+En attendant, l'équipe voit « pas encore reçue » et peut appeler.
+
+Sur iPhone, cette sonnerie n'existe pas : seule une notification normale est envoyée.
+
+## Qui a reçu l'alerte ?
+
+Affiché sur l'onglet Alarme et sur la page de l'incident du site :
+
+| Coche | Sens |
 |---|---|
-| « envoi(s) au service push » | Certaine : le service Expo a accepté le message (consigné dans la table des envois). |
-| « réception confirmée » | Au mieux : le téléphone l'annonce lui-même quand l'application tourne (premier plan ou arrière-plan). Si le système a fermé l'application, la mention reste « non confirmée » **même si le téléphone a sonné**. |
-| « vue » | Certaine : l'opérateur a ouvert l'alerte (téléphone ou tableau de bord). |
-| « acquittée + note » | Certaine : action volontaire, horodatée, ajoutée au journal d'audit de l'incident. |
+| ✓ Envoyée, pas encore reçue | Le service push a accepté le message, le téléphone n'a pas répondu. Le numéro à appeler s'affiche. |
+| ✓✓ Reçue par le téléphone | Le téléphone a confirmé lui-même, application fermée comprise. Cela ne prouve pas que la personne a entendu. |
+| ✓✓ bleu Vue / Prise en charge | La personne a ouvert l'alerte / s'en occupe. |
+| ✗ | Envoi refusé, ou aucun téléphone enregistré pour ce compte. |
 
-Personne ne peut prouver qu'un téléphone a *sonné* : c'est pourquoi le système relance jusqu'à l'acquittement et escalade.
-
-**« Sonner quoi qu'il arrive » n'existe pas sur un téléphone.** Un téléphone éteint, sans réseau, en mode avion, en mode silencieux
-total ou avec l'application restreinte par l'économie de batterie peut ne rien recevoir. L'onglet **Vérifier** et l'alarme d'essai
-servent à s'assurer que les réglages de votre téléphone sont bons.
+Une réception peut rester « non confirmée » si le téléphone n'arrive pas à joindre le serveur du laboratoire.
 
 ## Installation (PowerShell, une seule fois)
 
@@ -56,14 +64,14 @@ Si `eas credentials` réclame une configuration préalable, lancer d'abord `eas 
 1. Ouvrir l'application, **autoriser les notifications**.
 2. Saisir l'adresse du serveur : `https://VOTRE_NOM.pythonanywhere.com` (ou `http://IPv4_DU_PC:8000` sur le réseau local, le téléphone et le PC étant sur le même Wi-Fi), puis `operateur1` et son mot de passe.
 3. Onglet **Vérifier** : toutes les lignes doivent être cochées. Appuyer sur **Envoyer une alarme d'essai** : le téléphone verrouillé doit sonner et la ligne « Alarme d'essai reçue » se cocher à l'ouverture.
-4. Réglages Android de l'application : *Notifications → Alarme Cold Chain → Ignorer Ne pas déranger* ; *Batterie → Sans restriction*.
+4. Réglages Android de l'application : *Batterie → Sans restriction*. L'onglet **Vérifier** propose les boutons utiles.
 
 Si vous modifiez le son ou l'importance du canal après une première installation, désinstaller l'application : Android ne permet pas de modifier un canal existant.
 
 ## Développement et tests (sans téléphone)
 
 ~~~powershell
-npm test            # 5 tests de logique ; le test de contrat s'ignore sans serveur
+npm test            # 6 tests de logique ; le test de contrat s'ignore sans serveur
 npm run check       # compile l'application pour Android (détecte les imports cassés)
 ~~~
 Test de contrat contre un serveur Django lancé en mode démonstration :

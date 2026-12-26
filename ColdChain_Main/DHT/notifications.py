@@ -7,26 +7,27 @@ from urllib.request import Request, urlopen
 
 import truststore
 from django.conf import settings
+from django.core import signing
 from django.core.mail import EmailMessage
 from django.db import transaction
 from django.utils import timezone
 
-from .models import Alert, Delivery, Device, Duty, NotificationRoute
+from .models import Alert, ChatMessage, Delivery, Device, Duty, NotificationRoute
 
 
-def queue_messages(mode, level, event, incident, message):
-    route = (
-        NotificationRoute.objects.select_related("duty__user")
-        .filter(mode=mode, duty__level=level)
-        .first()
-    )
+def queue_messages(mode, duty, event, incident, message):
+    """Met en file l'e-mail (et Telegram s'il est configuré) destinés à ce compte."""
+    route = NotificationRoute.objects.filter(mode=mode, duty=duty).first()
+    recipient = duty.user.username
 
     if route:
+        event = f"{event}-{duty.pk}"
         targets = [
             ("Gmail", route.email),
             ("Telegram", str(route.chat_id)),
         ]
-        recipient = route.duty.user.username
+    elif mode == "incident" and duty.user.email and settings.EMAIL_HOST_USER:
+        targets = [("Gmail", duty.user.email)]   # adresse saisie par l'administrateur à la création du compte
     elif mode == "tp" and not NotificationRoute.objects.exists():
         targets = []
 
@@ -35,12 +36,6 @@ def queue_messages(mode, level, event, incident, message):
 
         if settings.TELEGRAM_TOKEN and settings.TELEGRAM_CHAT_ID:
             targets.append(("Telegram", str(settings.TELEGRAM_CHAT_ID)))
-
-        if not targets:
-            return
-
-        duty = Duty.objects.select_related("user").get(level=level)
-        recipient = duty.user.username
     else:
         return
 
@@ -56,7 +51,7 @@ def queue_messages(mode, level, event, incident, message):
             },
         )
 
-        if created and not route:
+        if created and mode == "tp" and not route:
             transaction.on_commit(lambda pk=delivery.pk: send_committed(pk))
 
 
@@ -145,23 +140,50 @@ def expo_push(messages):
     return tickets
 
 
+RECEIPT_SALT = "accuse-alarme"
+ALARM_TTL = 24 * 3600   # un téléphone éteint reçoit l'alerte à son rallumage
+
+
+def receipt_token(alert_id):
+    """Droit limité, joint à l'alerte : confirmer SA réception, sans donner accès au compte."""
+    return signing.dumps(alert_id, salt=RECEIPT_SALT)
+
+
+def ring_message(delivery, data):
+    """Message « données seules » : Android réveille l'application, qui sonne elle-même (écran verrouillé compris).
+
+    Le texte n'est pas dans « title »/« body » : le système afficherait alors une simple notification.
+    """
+    return {"to": delivery.address, "data": {**data, "text": delivery.message}, "contentAvailable": True, "priority": "high"}
+
+
 def push_message(delivery):
     """Contenu du message push. L'événement est « push-<alerte>-<appareil>-<n°> » ou « chat-<message>-<appareil> »."""
     parts = delivery.event.split("-")
+    rings = Device.objects.filter(token=delivery.address, rings=True).exists()
+    if parts[0] == "test" and rings:
+        return {**ring_message(delivery, {"kind": "test", "heading": "TEST alarme Cold Chain"}), "ttl": 600}
     if parts[0] == "test":
         return {"to": delivery.address, "title": "TEST alarme Cold Chain", "body": delivery.message,
                 "data": {"kind": "test"}, "priority": "high", "channelId": "coldchain-alarm",
                 "sound": "alarme.wav", "ttl": 600}
     if parts[0] == "chat":
         return {"to": delivery.address, "title": delivery.recipient, "body": delivery.message,
-                "data": {"kind": "chat", "message_id": int(parts[1])},
+                "data": {"kind": "chat", "message_id": int(parts[1]),
+                         "incident_id": ChatMessage.objects.get(pk=parts[1]).incident_id},
                 "priority": "high", "channelId": "coldchain-chat", "ttl": 3600}
+    if rings:
+        return {**ring_message(delivery, {
+            "kind": "alarm", "alert_id": int(parts[1]), "incident_id": delivery.incident_id,
+            "round": delivery.incident.notifications, "receipt": receipt_token(int(parts[1])),
+            "heading": f"ALARME Cold Chain • incident #{delivery.incident_id}"}),
+            "ttl": ALARM_TTL, "collapseId": f"alarme-{parts[1]}"}   # éteint longtemps : un seul message, le dernier
     return {"to": delivery.address,
             "title": f"ALARME Cold Chain • incident #{delivery.incident_id}",
             "body": delivery.message,
             "data": {"kind": "alarm", "alert_id": int(parts[1]), "incident_id": delivery.incident_id,
                      "attempt": int(parts[3])},
-            "priority": "high", "channelId": "coldchain-alarm", "sound": "alarme.wav", "ttl": 3600}
+            "priority": "high", "channelId": "coldchain-alarm", "sound": "alarme.wav", "ttl": ALARM_TTL}
 
 
 def send_push(delivery):
@@ -186,7 +208,6 @@ def queue_push(alert, incident):
                       "message": alert.message, "incident": incident})
         if created:
             transaction.on_commit(lambda pk=delivery.pk: send_committed(pk))
-    # last_push : heure réelle (et non l'horloge de démonstration) car la relance concerne le monde réel.
     Alert.objects.filter(pk=alert.pk).update(pushes=attempt, last_push=timezone.now())
     alert.pushes = attempt
     return len(devices)
@@ -203,3 +224,30 @@ def queue_chat_push(message, author_user):
             transaction.on_commit(lambda pk=delivery.pk: send_committed(pk))
             count += 1
     return count
+
+
+def reception(incident):
+    """Où en est l'alerte pour chaque destinataire, comme les coches d'une messagerie.
+
+    acked > seen > received > sent > sending > failed > none (aucun téléphone enregistré).
+    « received » est annoncé par le téléphone lui-même ; « sent » veut seulement dire que le service push l'a acceptée.
+    """
+    phones = {d.user.username: d for d in Duty.objects.select_related("user")}
+    rows = []
+    for alert in incident.alerts.order_by("level", "pk"):
+        if alert.acked_at:
+            state, at = "acked", alert.acked_at
+        elif alert.seen_at:
+            state, at = "seen", alert.seen_at
+        elif alert.rang_at:
+            state, at = "received", alert.rang_at
+        else:
+            last = {d.status for d in Delivery.objects.filter(
+                channel="Push", event__startswith=f"push-{alert.pk}-", event__endswith=f"-{alert.pushes}")}
+            state = ("none" if not alert.pushes else "sent" if "accepté" in last
+                     else "failed" if last == {"à vérifier"} else "sending")
+            at = alert.sent
+        duty = phones.get(alert.recipient)
+        rows.append({"alert": alert.pk, "recipient": alert.recipient, "level": alert.level, "state": state, "at": at,
+                     "name": duty.user.get_full_name() if duty else "", "phone": duty.phone if duty else ""})
+    return rows

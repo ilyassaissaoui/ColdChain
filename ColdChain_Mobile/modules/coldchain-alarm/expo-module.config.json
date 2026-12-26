@@ -1,0 +1,4 @@
+{
+  "platforms": ["android"],
+  "android": { "modules": ["ma.eheim.coldchain.alarme.ColdchainAlarmModule"] }
+}

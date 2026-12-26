@@ -11,7 +11,8 @@ from .services import run_cycle
 
 class SensorAccess(BasePermission):
     def has_permission(self, request, view):
-        return secrets.compare_digest(request.headers.get("X-Sensor-Key", "").encode(), settings.SENSOR_KEY.encode())
+        given = request.headers.get("X-Device-Key") or request.headers.get("X-Sensor-Key", "")
+        return secrets.compare_digest(given.encode(), settings.SENSOR_KEY.encode())
 
 
 @api_view(["GET"])

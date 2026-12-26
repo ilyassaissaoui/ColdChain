@@ -25,11 +25,12 @@ class Command(BaseCommand):
                 self.stdout.write("Envoyer /start au bot dans Telegram, puis recommencer.")
             return
         routes = []
-        for level in ({"tp": [1], "incident": [1, 2, 3], "off": []}[mode]):
-            duty = Duty.objects.select_related("user").filter(level=level).first()
-            if not duty:
-                raise CommandError("Exécuter manage.py setup_monitor.")
-            self.stdout.write(f"Niveau {level} : {duty.user.username}")
+        levels = {"tp": [1], "incident": [1, 2, 3], "off": []}[mode]
+        duties = Duty.objects.select_related("user").filter(level__in=levels, user__is_active=True).order_by("level", "pk")
+        if levels and not duties:
+            raise CommandError("Exécuter manage.py setup_monitor.")
+        for duty in duties:
+            self.stdout.write(f"Niveau {duty.level} : {duty.user.username}")
             email = input("Adresse e-mail destinataire : ").strip()
             try:
                 validate_email(email)

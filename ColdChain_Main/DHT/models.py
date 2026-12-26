@@ -6,6 +6,7 @@ class Dht11(models.Model):
     temp = models.FloatField(null=True)
     hum = models.FloatField(null=True)
     dt = models.DateTimeField(null=True, default=timezone.now)
+    sensor_ok = models.BooleanField(default=True)   # False : lecture invalide signalée par le nœud (temp et hum vides)
 
     incident = models.ForeignKey("Incident", null=True, on_delete=models.PROTECT, related_name="samples")
 
@@ -26,12 +27,41 @@ class Settings(models.Model):
         return "Réfrigérateur 1"
 
 
+class Sensor(models.Model):
+    """Le nœud IoT du réfrigérateur (un seul). « last_seen » sert à la détection hors ligne."""
+    device_id = models.CharField(max_length=60, blank=True)
+    firmware = models.CharField(max_length=20, blank=True)
+    last_seen = models.DateTimeField(null=True)
+    sensor_ok = models.BooleanField(default=True)
+    offline = models.BooleanField(default=False)
+
+
 class Incident(models.Model):
+    TEMPERATURE, HUMIDITY, OFFLINE, SENSOR = "temperature", "humidity", "offline", "sensor"
+    KINDS = [(TEMPERATURE, "Température"), (HUMIDITY, "Humidité"),
+             (OFFLINE, "Nœud hors ligne"), (SENSOR, "Capteur défaillant")]
+
     fridge = models.PositiveSmallIntegerField(default=1)
+    kind = models.CharField(max_length=12, choices=KINDS, default=TEMPERATURE)
     started = models.DateTimeField()
-    ended = models.DateTimeField(null=True)
-    peak = models.FloatField()
+    ended = models.DateTimeField(null=True)           # posé uniquement par le moteur, au retour à la normale
+    peak = models.FloatField(null=True)
     cause = models.TextField()
+    # Excursion : seule la température compte pour la règle des 10 h.
+    excursion_from = models.DateTimeField(null=True)
+    milestone = models.PositiveSmallIntegerField(default=0)   # dernier palier franchi : 5, 8 ou 10 h
+    # Escalade
+    level = models.PositiveSmallIntegerField(default=1)
+    escalation_from = models.DateTimeField(null=True)         # début du cycle d'escalade en cours
+    rounds = models.PositiveIntegerField(default=0)           # rang du dernier rappel de ce cycle
+    notifications = models.PositiveIntegerField(default=0)    # total des rappels émis
+    acked_by = models.CharField(max_length=150, blank=True)
+    acked_at = models.DateTimeField(null=True)
+
+    def excursion_minutes(self, now):
+        if not self.excursion_from:
+            return 0
+        return max(0, int(((self.ended or now) - self.excursion_from).total_seconds() // 60))
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["fridge"], condition=models.Q(ended=None),
@@ -39,11 +69,16 @@ class Incident(models.Model):
 
 
 class Duty(models.Model):
-    level = models.PositiveSmallIntegerField(unique=True, choices=[(i, str(i)) for i in (1, 2, 3)])
+    """Rôle d'un compte. Il fixe à la fois ses droits et son niveau d'alerte ; tout compte en a exactement un."""
+    ADMIN = 3
+    ROLES = [(1, "Responsable frigo"), (2, "Supérieur"), (3, "Administrateur")]
+
+    level = models.PositiveSmallIntegerField(choices=ROLES)
     user = models.OneToOneField("auth.User", on_delete=models.PROTECT)
+    phone = models.CharField(max_length=30, blank=True)
 
     def __str__(self):
-        return f"Niveau {self.level} • {self.user}"
+        return f"{self.get_level_display()} (niveau {self.level}) • {self.user}"
 
 
 class Alert(models.Model):
@@ -61,7 +96,8 @@ class Alert(models.Model):
     ack_note = models.TextField(blank=True)
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=["incident", "level"], name="one_alert_per_level")]
+        constraints = [models.UniqueConstraint(fields=["incident", "level", "recipient"],
+                                               name="one_alert_per_recipient")]
 
 
 class Action(models.Model):
@@ -101,12 +137,41 @@ class Device(models.Model):
     token = models.CharField(max_length=200, unique=True)
     platform = models.CharField(max_length=20, blank=True)
     label = models.CharField(max_length=80, blank=True)
+    rings = models.BooleanField(default=False)   # l'application contient la sonnerie native (Android)
     created = models.DateTimeField(auto_now_add=True)
     last_seen = models.DateTimeField(auto_now=True)
 
 
 class ChatMessage(models.Model):
-    """Conversation ouverte entre les opérateurs et l'administrateur."""
+    """Conversation de l'équipe à propos d'un incident : on y écrit seulement tant qu'il est ouvert."""
+    incident = models.ForeignKey(Incident, null=True, on_delete=models.PROTECT, related_name="messages")
     author = models.CharField(max_length=150)
     text = models.TextField()
     at = models.DateTimeField()
+
+
+class EventLogQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        raise TypeError("Le journal d'événements est en lecture seule.")
+
+    def delete(self):
+        raise TypeError("Le journal d'événements est en lecture seule.")
+
+
+class EventLog(models.Model):
+    """Journal d'audit : on y ajoute des lignes, on ne les modifie ni ne les supprime jamais."""
+    at = models.DateTimeField(db_index=True)
+    actor = models.CharField(max_length=150)          # nom du compte, ou « système » / « capteur »
+    kind = models.CharField(max_length=40, db_index=True)
+    target = models.CharField(max_length=120, blank=True)
+    details = models.JSONField(default=dict)
+
+    objects = EventLogQuerySet.as_manager()
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            raise TypeError("Le journal d'événements est en lecture seule.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise TypeError("Le journal d'événements est en lecture seule.")

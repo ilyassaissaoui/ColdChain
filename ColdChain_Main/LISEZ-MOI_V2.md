@@ -3,7 +3,38 @@
 Cette version reprend intégralement ColdChain_EHEIM_Settings (modèles, incidents, escalade, React, exports,
 détection d'anomalie). Rien n'a été réécrit ; on a ajouté ou corrigé ce qui suit.
 
-## Ce qui a changé
+## Règles de surveillance (version 3)
+
+Un seul réfrigérateur, un seul capteur.
+
+| Sujet | Règle |
+|---|---|
+| Fin d'un incident | Automatique, quand la mesure revient dans la plage. Personne ne peut clôturer, pas même l'administrateur. |
+| Prise en charge | Bouton « Je prends en charge », ouvert à tous les rôles. Il arrête les rappels de tous, sans terminer l'incident. |
+| Rappels | Toutes les 20 min. Niveau 2 ajouté après 4 rappels, niveau 3 après 8. Reprise au niveau suivant si le problème dure encore 2 h après la prise en charge. |
+| Excursion | Temps passé hors plage de **température**, par incident. Alerte à tous à 5 h, 8 h et 10 h (réactifs compromis). |
+| Nœud hors ligne | Après 60 min sans message. |
+| Capteur défaillant | Le nœud envoie `sensor_ok: false` au lieu d'ignorer la lecture. |
+| Comptes | Créés uniquement par l'administrateur, dans l'application. Le rôle est obligatoire : 1 responsable, 2 supérieur, 3 administrateur. |
+| Conversation | Liée à un incident : on écrit seulement tant qu'il est ouvert, puis elle reste lisible sur sa page. |
+| Réception des alertes | « Qui a reçu l'alerte ? » sur la page de l'incident et l'application : ✓ envoyée, ✓✓ reçue, ✓✓ bleu vue. Numéro à appeler si elle n'est pas reçue. |
+| Journal | Connexions, mesures hors plage, alertes, prises en charge, seuils et comptes. Lecture seule. |
+
+Réglages dans `project/settings.py` : `NOTIFY_EVERY_MINUTES`, `ESCALATE_AFTER`, `RESUME_AFTER_MINUTES`, `OFFLINE_AFTER_MINUTES`.
+Capteur : `POST /api/measurements/` avec l'en-tête `X-Device-Key` (`/post/` et `X-Sensor-Key` restent acceptés).
+
+Pages du site : `/` (vue d'ensemble), `/mesures/`, `/incidents/` et `/incidents/<n°>/` pour tous ;
+`/comptes/`, `/seuils/` et `/journal/` pour l'administrateur.
+
+Données fictives (démonstration uniquement, `COLD_DEMO=1`) : `python manage.py demo_data --remplacer` crée 30 jours de mesures,
+9 incidents, leurs conversations et le journal. La base de démonstration précédente est copiée dans `demo-sauvegarde-….sqlite3`.
+Pour simuler un capteur qui tourne : `python scripts/simulate.py 5 52 --toutes 60`.
+
+Mise à jour d'une base existante : la sauvegarder, puis `python manage.py migrate`. Un ancien compte de niveau 3
+(`operateur3`) devient **administrateur** dans l'application ; changer son rôle si ce n'est pas voulu.
+Un ancien compte sans niveau ne peut plus se connecter.
+
+## Ce qui a changé (version 2)
 
 | Changement | Pourquoi |
 |---|---|
@@ -14,8 +45,8 @@ détection d'anomalie). Rien n'a été réécrit ; on a ajouté ou corrigé ce q
 | `manage.py watch` fait maintenant aussi l'envoi des notifications | Avant, il fallait deux processus (`watch` et `send_alerts`). Un seul suffit. |
 | Route `GET/POST /api/tick/` (clé obligatoire) | Remplace `watch` quand l'hébergeur ne permet pas de processus permanent. Voir `DEPLOIEMENT_PYTHONANYWHERE.md`. |
 | `firmware/ColdChain/ColdChain.ino` | Cadence 20 min (elle était à 30 s), nouvel essai après 30 s si l'envoi échoue, option HTTPS, Wi-Fi remplacé par des champs à remplir. |
-| Alarme téléphone : `Device`, suivi `reçue / vue / acquittée + note`, relance toutes les 2 min jusqu'à l'acquittement | Voir « Alarme sur téléphone » ci-dessous. Migration `0004`, API `/api/state/`, `/api/alarms/…`, `/api/devices/…`. |
-| Conversation d'équipe : `/api/chat/` + panneau « Équipe » du tableau de bord | Discussion ouverte entre l'administrateur et les 3 opérateurs, web et téléphone. |
+| Alarme téléphone : `Device`, suivi `reçue / vue / acquittée + note`, relance jusqu'à l'acquittement | Voir « Alarme sur téléphone » ci-dessous. Migration `0004`, API `/api/state/`, `/api/alarms/…`, `/api/devices/…`. |
+| Conversation d'équipe : `/api/chat/` | Discussion entre l'administrateur et les opérateurs, web et téléphone (depuis la version 3 : pendant un incident). |
 | `scripts/mqtt_bridge.py` | Relie le TP MQTT local à l'application hébergée (HTTPS). Voir `DEPLOIEMENT_PYTHONANYWHERE.md`. |
 | Tableau de bord React reconstruit | Suivi de chaque alerte, formulaire d'acquittement avec note, chat. |
 | `.gitignore`, `CSRF_TRUSTED_ORIGINS` en production | Ne plus partager `.venv`, `db.sqlite3`, `.local-key`, `.idea`. Accepter les POST du navigateur derrière le proxy HTTPS. |
@@ -88,8 +119,8 @@ Sans hébergement (soutenance 100 % locale), `manage.py mqtt_subscriber` écrit 
 
 L'application est dans le dossier `ColdChain_Mobile` (guide complet : `ColdChain_Mobile/GUIDE.md`).
 
-1. Une alerte s'ouvre → le serveur crée une alerte (niveau 1, puis 2 à 1 h, puis 3 à 2 h) et envoie une notification push au téléphone du destinataire (service Expo, canal Android « Alarme »).
-2. Tant que le destinataire n'a pas **acquitté**, le serveur relance toutes les 2 minutes (réglable : `ALARM_REPEAT_MINUTES`, plafond `ALARM_MAX_PUSHES`). Une relance s'arrête à l'acquittement ou à la clôture de l'incident.
+1. Une alerte s'ouvre → le serveur crée une alerte (niveau 1, puis 2 après 4 rappels, puis 3 après 8) et envoie une notification push au téléphone du destinataire (service Expo, canal Android « Alarme »).
+2. Tant que le destinataire n'a pas **acquitté**, le serveur relance toutes les 20 minutes (réglable : `NOTIFY_EVERY_MINUTES`). Les relances s'arrêtent à l'acquittement ou au retour à la normale.
 3. Le journal de l'incident (tableau de bord) indique pour chaque niveau : nombre d'envois, **réception confirmée** ou non, **vue**, **acquittée** et la **note** de l'opérateur ; l'acquittement avec sa note est aussi ajouté aux interventions de l'incident.
 4. Chaque envoi (Gmail, Telegram, téléphone) reste consigné dans la table des envois, avec son statut.
 
@@ -97,7 +128,7 @@ L'application est dans le dossier `ColdChain_Mobile` (guide complet : `ColdChain
 Le serveur peut prouver l'envoi, l'ouverture et l'acquittement ; la « réception » est annoncée par le téléphone lui-même et reste *non confirmée* si Android a fermé l'application,
 même si le téléphone a sonné. La parade du projet est organisationnelle et technique : relance jusqu'à l'acquittement, escalade vers un autre opérateur, alarme d'essai pour vérifier chaque téléphone à l'avance.
 
-## Ce qui a été testé (environnement de réalisation, Linux, Python 3.12, Node 22)
+## Ce qui a été testé pour la version 2 (environnement de réalisation, Linux, Python 3.12, Node 22)
 
 - **33 tests Django** réussis (13 de la première version + 20 nouveaux : jeton et limitation des essais, enregistrement des téléphones, push avec un faux serveur Expo reçu en HTTP réel, relances, plafond, arrêt à l'acquittement et à la clôture, escalade vers le téléphone de l'opérateur 2, téléphone désinstallé, service push injoignable, droits d'accès, alarme d'essai, chat, pont MQTT).
 - **Chaîne réelle** avec Mosquitto 2.0.18 : MQTT → pont → serveur Django → `watch` → faux service Expo. Relances toutes les 6 s en test tant que l'alerte est vue mais non acquittée, arrêt net après l'acquittement, chat poussé vers l'autre membre seulement, escalade H+1 poussée vers l'opérateur 2, journal d'audit complet.

@@ -1,0 +1,20 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'ma.eheim.coldchain.alarme'
+version = '1.0.0'
+
+android {
+  namespace "ma.eheim.coldchain.alarme"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}
+
+dependencies {
+  implementation project(':expo-notifications')
+  implementation 'com.google.firebase:firebase-messaging:25.0.1'   // même version qu'expo-notifications 57
+}

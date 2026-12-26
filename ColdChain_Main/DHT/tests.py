@@ -31,23 +31,22 @@ class MonitoringTests(TestCase):
         self.assertIsNone(ingest(8, 80).incident_id)
         incident = ingest(9, 50).incident
         ingest(13, 55)
-        ingest(5, 48)
-        self.assertEqual(incident.samples.count(), 3)
         self.assertEqual(incident.alerts.count(), 1)
-        for minutes, count in [(59,1),(60,2),(119,2),(120,3),(601,3)]:
+        for minutes, count in [(79, 1), (80, 2), (159, 2), (160, 3), (601, 3)]:   # niveau 2 après 4 rappels, 3 après 8
             Settings.objects.filter(pk=1).update(offset_minutes=minutes)
             tick()
             tick()
-            self.assertEqual(incident.alerts.count(), count)
+            self.assertEqual(incident.alerts.count(), count, minutes)
         url = f"/incidents/{incident.pk}/actions/"
-        self.client.post(url, {"message":"Porte vérifiée"})
-        self.assertEqual(self.client.post(url, {"message":"Porte réparée","close":"1"}).status_code,200)
-        self.assertEqual(self.client.post(url, {"message":"doublon","close":"1"}).status_code,409)
+        self.assertEqual(self.client.post(url, {"message": "Porte réparée"}).status_code, 200)
+        ingest(5, 48)
+        self.assertEqual(incident.samples.count(), 3)
         log = self.client.get("/dashboard/").json()["incidents"][0]
+        self.assertIsNotNone(log["ended"])
         self.assertTrue(log["destroyed"])
-        self.assertEqual(log["peak"],13)
-        self.assertEqual(len(log["actions"]),2)
-        self.assertEqual(log["alerts"][2]["recipient"],"operateur3")
+        self.assertEqual(log["peak"], 13)
+        self.assertEqual([a["author"] for a in log["actions"]], ["operateur1", "système"])
+        self.assertEqual(log["alerts"][2]["recipient"], "admin")
         self.assertNotEqual(ingest(6, 85).incident_id, incident.pk)
 
     def test_exports_and_trend(self):

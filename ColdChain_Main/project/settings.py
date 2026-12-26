@@ -172,8 +172,12 @@ TICK_KEY = os.environ.get("COLD_TICK_KEY", "")
 # --- Alarme sur téléphone (notifications push Expo) -------------------------
 EXPO_PUSH_URL = os.environ.get("EXPO_PUSH_URL", "https://exp.host/--/api/v2/push/send")
 EXPO_ACCESS_TOKEN = os.environ.get("EXPO_ACCESS_TOKEN", "")      # facultatif (sécurité renforcée Expo)
-ALARM_REPEAT_MINUTES = float(os.environ.get("ALARM_REPEAT_MINUTES", "2"))   # relance tant que non acquitté
-ALARM_MAX_PUSHES = int(os.environ.get("ALARM_MAX_PUSHES", "30"))          # plafond de relances par alerte
+
+# --- Moteur d'incidents -------------------------------------------------------
+NOTIFY_EVERY_MINUTES = float(os.environ.get("NOTIFY_EVERY_MINUTES", "20"))     # rappel tant que non acquitté
+ESCALATE_AFTER = (4, 8)          # le niveau 2 s'ajoute après 4 rappels, le niveau 3 après 8
+RESUME_AFTER_MINUTES = 120       # reprise de l'escalade si l'incident dure encore après l'acquittement
+OFFLINE_AFTER_MINUTES = float(os.environ.get("OFFLINE_AFTER_MINUTES", "60"))   # nœud hors ligne sans message
 
 try:  # surcharges privées (identifiants, clés)
     from .local_settings import *  # noqa: F401,F403

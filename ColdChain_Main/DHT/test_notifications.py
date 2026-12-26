@@ -47,12 +47,19 @@ class ExternalAlertsTests(TestCase):
             self.route(level, "incident")
         ingest(10,55)
         ingest(30,55)
-        Settings.objects.filter(pk=1).update(offset_minutes=125)
+        self.assertEqual(Delivery.objects.count(),2)      # une 2e mesure hors plage ne crée pas de rappel de plus
+        Settings.objects.filter(pk=1).update(offset_minutes=165)
         tick()
         tick()
-        self.assertEqual(Delivery.objects.count(),6)
+        self.assertEqual(Delivery.objects.count(),8)      # 1er rappel : niveau 1 ; 9e rappel : niveaux 1, 2 et 3
         self.assertEqual(list(Delivery.objects.filter(channel="Telegram").order_by("pk").values_list("address",flat=True)),
-                         ["1","2","3"])
+                         ["1","1","2","3"])
+
+    @override_settings(EMAIL_HOST_USER="sender@example.com")
+    def test_account_email_is_used_without_any_route(self):
+        Duty.objects.get(level=1).user.__class__.objects.filter(username="operateur1").update(email="n1@example.com")
+        ingest(10, 50)
+        self.assertEqual(list(Delivery.objects.values_list("channel", "address")), [("Gmail", "n1@example.com")])
 
     @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
                        EMAIL_HOST_USER="sender@example.com", EMAIL_HOST_PASSWORD="example",
