@@ -43,6 +43,11 @@ test("parcours complet de l'application", { skip }, async () => {
 
   const sent = await api.send("Message de test du contrat");
   assert.equal(sent.author, user);
+  const [current] = await api.conversations();
+  assert.deepEqual([current.incident, current.open, current.last.text], [state.incident.id, true, "Message de test du contrat"]);
+  assert.equal(state.reception[0].recipient, user);
+  assert.ok(alarm.receipt && alarm.round);
+  assert.ok((await api.chat(0, state.incident.id)).messages.length);
   const history = await api.chat(0);
   assert.ok(history.messages.some((m) => m.text === "Message de test du contrat"));
   assert.deepEqual((await api.chat(sent.id)).messages, []);

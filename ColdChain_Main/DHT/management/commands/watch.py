@@ -4,7 +4,7 @@ from DHT.services import run_cycle
 
 
 class Command(BaseCommand):
-    help = "Surveille les échéances d'escalade (1 h, 2 h) et envoie les notifications en attente."
+    help = "Surveille le nœud (hors ligne), les rappels et l'escalade, et envoie les notifications en attente."
 
     def handle(self, **options):
         self.stdout.write("Surveillance active • contrôle toutes les 5 secondes. Ctrl+C pour arrêter.")

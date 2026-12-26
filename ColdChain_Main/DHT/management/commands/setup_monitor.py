@@ -2,20 +2,23 @@ import secrets
 from django.contrib.auth.models import User
 from django.core.management.base import BaseCommand
 from django.db import transaction
-from DHT.models import Settings, Duty
+from DHT.models import Duty, Sensor, Settings
+
+ACCOUNTS = [("admin", 3), ("operateur1", 1), ("operateur2", 2)]
 
 
 class Command(BaseCommand):
+    help = "Crée les réglages et les comptes de départ, un par rôle. Les suivants se créent dans l'application."
+
     @transaction.atomic
     def handle(self, **options):
         Settings.objects.get_or_create(pk=1)
-        for level, name in enumerate(["admin", "operateur1", "operateur2", "operateur3"]):
-            user, created = User.objects.get_or_create(username=name)
-            if created:
+        Sensor.objects.get_or_create(pk=1)
+        for name, level in ACCOUNTS:
+            user = User.objects.filter(username=name).first()
+            if not user:
                 password = secrets.token_urlsafe(12)
-                user.set_password(password)
-                user.is_staff = user.is_superuser = level == 0
-                user.save()
+                create = User.objects.create_superuser if level == Duty.ADMIN else User.objects.create_user
+                user = create(name, password=password)
                 self.stdout.write(f"{name}  {password}")
-            if level:
-                Duty.objects.get_or_create(level=level, defaults={"user": user})
+            Duty.objects.get_or_create(user=user, defaults={"level": level})

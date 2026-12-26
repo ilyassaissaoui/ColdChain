@@ -29,7 +29,9 @@ def parse(payload):
         return None, "JSON invalide"
     if not isinstance(data, dict):
         return None, "objet JSON attendu"
-    values = {}
+    values = {name: data[name] for name in ("device_id", "firmware") if isinstance(data.get(name), str)}
+    if data.get("sensor_ok") is False:   # lecture invalide signalée par le nœud : à transmettre, pas à ignorer
+        return {**values, "sensor_ok": False, "temperature": None, "humidity": None}, None
     for name in ("temperature", "humidity"):
         value = data.get(name)
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):

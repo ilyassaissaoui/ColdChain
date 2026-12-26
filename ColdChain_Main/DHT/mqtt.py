@@ -3,6 +3,7 @@
     ESP8266 --publish--> Mosquitto --subscribe--> mqtt_subscriber --> serializer --> ingest() --> SQLite
 
 Le format est celui du TP : {"temperature": 25.0, "humidity": 40}
+(champs facultatifs : device_id, sensor_ok, firmware)
 """
 import json
 
@@ -17,9 +18,11 @@ def handle_message(payload):
         return None, "refusé : JSON invalide"
     if not isinstance(data, dict):
         return None, "refusé : objet JSON attendu"
-    serializer = DHT11serialize(data={"temperature": data.get("temperature"), "humidity": data.get("humidity")})
+    serializer = DHT11serialize(data=data)
     if not serializer.is_valid():
         return None, f"refusé : {dict(serializer.errors)}"
     sample = serializer.save()
+    if not sample.sensor_ok:
+        return sample, f"lecture invalide signalée par le nœud (incident #{sample.incident_id})"
     where = f"incident #{sample.incident_id}" if sample.incident_id else "aucun incident"
     return sample, f"mesure #{sample.pk} enregistrée : {sample.temp} °C, {sample.hum} % ({where})"

@@ -23,6 +23,11 @@ class MqttMessageTests(TestCase):
         self.assertIsNotNone(sample.incident_id)
         self.assertEqual(sample.incident.alerts.count(), 1)
 
+    def test_sensor_fault_message_is_recorded(self):
+        sample, text = handle_message(b'{"device_id": "FRIGO-LAB-01", "temperature": null, "humidity": null, "sensor_ok": false}')
+        self.assertEqual((sample.temp, sample.incident.kind), (None, "sensor"))
+        self.assertIn("lecture invalide", text)
+
     def test_invalid_messages_are_rejected_and_never_stored(self):
         for payload in [b"not json", b"[1, 2]", b'{"temperature": 5}', b'{"temperature": "abc", "humidity": 40}',
                         b'{"temperature": 5, "humidity": 101}', b'{"temperature": NaN, "humidity": 40}',
@@ -52,10 +57,10 @@ class TickEndpointTests(TestCase):
     def test_escalation_happens_without_dashboard_or_watch(self):
         incident = ingest(10, 50).incident
         self.assertEqual(incident.alerts.count(), 1)
-        Settings.objects.filter(pk=1).update(offset_minutes=61)
+        Settings.objects.filter(pk=1).update(offset_minutes=81)
         self.client.get("/api/tick/", HTTP_X_TICK_KEY="secret-tick")
         self.assertEqual(incident.alerts.count(), 2)
-        Settings.objects.filter(pk=1).update(offset_minutes=121)
+        Settings.objects.filter(pk=1).update(offset_minutes=161)
         self.client.get("/api/tick/", HTTP_X_TICK_KEY="secret-tick")
         self.client.get("/api/tick/", HTTP_X_TICK_KEY="secret-tick")
         self.assertEqual(list(incident.alerts.order_by("level").values_list("level", flat=True)), [1, 2, 3])

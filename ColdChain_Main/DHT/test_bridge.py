@@ -42,6 +42,10 @@ class BridgeTests(SimpleTestCase):
                     b'{"temperature": 5, "humidity": 120}'):
             self.assertIsNone(bridge.parse(bad)[0], bad)
 
+    def test_invalid_reading_is_forwarded(self):
+        values, error = bridge.parse(b'{"device_id": "F1", "temperature": null, "humidity": null, "sensor_ok": false}')
+        self.assertEqual((values["sensor_ok"], values["device_id"], error), (False, "F1", None))
+
     def test_forward_sends_key_and_json(self):
         target = Target([201])
         self.addCleanup(target.stop)

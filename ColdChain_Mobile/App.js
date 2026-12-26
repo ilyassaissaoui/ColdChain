@@ -5,6 +5,7 @@ import { createApi } from "./src/api.mjs";
 import LoginScreen from "./src/LoginScreen";
 import MainScreen from "./src/MainScreen";
 import { getPushToken, installForegroundHandler, setupChannels } from "./src/push";
+import { Ringer } from "./src/ringer";
 import { clearSession, loadSession, saveSession } from "./src/storage";
 
 installForegroundHandler();
@@ -21,6 +22,8 @@ export default function App() {
     // Le téléphone ne doit plus sonner pour ce compte une fois déconnecté.
     const old = session;
     setSession(null);
+    Ringer?.stop();
+    Ringer?.configure("");
     await clearSession();
     if (old) {
       try {
