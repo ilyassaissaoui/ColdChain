@@ -32,7 +32,7 @@ class MonitoringTests(TestCase):
         incident = ingest(9, 50).incident
         ingest(13, 55)
         self.assertEqual(incident.alerts.count(), 1)
-        for minutes, count in [(79, 1), (80, 2), (159, 2), (160, 3), (601, 3)]:   # niveau 2 après 4 rappels, 3 après 8
+        for minutes, count in [(59, 1), (60, 2), (119, 2), (120, 3), (601, 3)]:   # un opérateur de plus par heure
             Settings.objects.filter(pk=1).update(offset_minutes=minutes)
             tick()
             tick()
@@ -46,7 +46,7 @@ class MonitoringTests(TestCase):
         self.assertTrue(log["destroyed"])
         self.assertEqual(log["peak"], 13)
         self.assertEqual([a["author"] for a in log["actions"]], ["operateur1", "système"])
-        self.assertEqual(log["alerts"][2]["recipient"], "admin")
+        self.assertEqual(log["alerts"][2]["recipient"], "operateur3")
         self.assertNotEqual(ingest(6, 85).incident_id, incident.pk)
 
     def test_exports_and_trend(self):
@@ -55,6 +55,8 @@ class MonitoringTests(TestCase):
         now = timezone.now()
         for i in range(9):
             Dht11.objects.create(dt=now-timedelta(minutes=(8-i)*20),temp=7 if i==8 else 4,hum=50)
+        self.assertIn("inhabituel",anomaly())
+        Dht11.objects.create(dt=now-timedelta(minutes=47),temp=6,hum=50)   # envoi immédiat entre deux mesures régulières
         self.assertIn("inhabituel",anomaly())
         period = {"start":(now-timedelta(minutes=1)).isoformat(),"end":(now+timedelta(minutes=1)).isoformat()}
         self.assertEqual(len(self.client.get("/dashboard/",period).json()["data"]),1)

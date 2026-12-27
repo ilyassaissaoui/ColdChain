@@ -11,9 +11,9 @@ from django.utils.timezone import is_aware
 from django.views.decorators.http import require_POST
 from openpyxl import Workbook
 from .models import Dht11, Incident, Sensor, Settings, Action
-from .roles import is_admin, level_of, role_required
+from .roles import is_admin, role_required
 from .notifications import reception
-from .services import acknowledge, clock, log
+from .services import clock, log
 from .serializers import DHT11serialize
 
 
@@ -38,13 +38,24 @@ def period(request, now):
         end = parse_datetime(request.GET.get("end", ""))
         if not start or not end or not is_aware(start) or not is_aware(end) or start >= end:
             raise ValueError("Choisir deux dates avec un fuseau et une fin après le début.")
+    elif "days" in request.GET:
+        days = request.GET["days"]
+        if not days.isdecimal() or not 1 <= int(days) <= 90:
+            raise ValueError("Choisir de 1 à 90 jours.")
+        start, end = now - timedelta(days=int(days)), now
     else:
         start, end = now - timedelta(hours=24), now
     return Dht11.objects.filter(dt__range=(start, end)).order_by("dt", "id")
 
 
 def anomaly():
-    points = list(Dht11.objects.exclude(temp=None).exclude(dt=None).order_by("-dt", "-id")[:9])
+    points = []
+    for point in Dht11.objects.exclude(temp=None).exclude(dt=None).order_by("-dt", "-id")[:500]:
+        # Les envois immédiats (début ou fin d'incident) tombent entre deux mesures régulières : on les saute.
+        if not points or points[-1].dt - point.dt >= timedelta(minutes=15):
+            points.append(point)
+        if len(points) == 9:
+            break
     if len(points) < 9:
         return "Apprentissage • 9 mesures consécutives nécessaires."
     slopes = []
@@ -84,14 +95,13 @@ def incident_summary(item, now):
             "minutes": int(seconds // 60), "destroyed": excursion >= LIMIT_MINUTES,
             "excursion_minutes": excursion if item.excursion_from else None, "limit_minutes": LIMIT_MINUTES,
             "level": item.level, "notifications": item.notifications,
-            "acked_by": item.acked_by, "acked_at": item.acked_at,
             "peak": item.peak, "cause": item.cause, "samples": item.sample_count}
 
 
 def incident_log(item, now):
     return {**incident_summary(item, now),
             "alerts": list(item.alerts.order_by("level").values(
-                "id", "level", "recipient", "message", "sent", "pushes", "rang_at", "seen_at", "acked_at", "ack_note")),
+                "id", "level", "recipient", "message", "sent", "pushes", "rang_at", "seen_at")),
             "reception": reception(item),
             "deliveries": list(item.delivery_set.order_by("created", "pk").values(
                 "id", "channel", "recipient", "status", "message", "created", "finished", "error")),
@@ -110,7 +120,7 @@ def dashboard(request):
     sensor = Sensor.objects.filter(pk=1).first()
     incidents = Incident.objects.annotate(sample_count=Count("samples")).order_by("-started", "-pk")[:RECENT]
     return JsonResponse({"now": now, "demo": settings.DEMO, "user": request.user.username,
-                         "level": level_of(request.user),
+                         "admin": is_admin(request.user),
                          "status": status_of(sensor, Incident.objects.filter(ended=None).first()),
                          "sensor": None if not sensor else {
                              "device_id": sensor.device_id, "firmware": sensor.firmware,
@@ -154,20 +164,6 @@ def intervene(request, pk):
     now = clock(Settings.objects.get(pk=1))
     Action.objects.create(incident=incident, author=request.user.username, message=message, at=now)
     log("intervention", actor=request.user.username, target=f"incident #{incident.pk}", now=now, message=message)
-    return JsonResponse({"ok": True})
-
-
-@role_required
-@require_POST
-@transaction.atomic
-def take_charge(request, pk):
-    """« Je prends en charge » : ouvert à tous les rôles, arrête les rappels."""
-    incident = get_object_or_404(Incident, pk=pk)
-    note = request.POST.get("note", "").strip()[:1000]
-    now = clock(Settings.objects.get(pk=1))
-    if not acknowledge(incident, request.user.username, now, note):
-        return JsonResponse({"error": "Incident déjà pris en charge ou terminé."}, status=409)
-    incident.alerts.filter(recipient=request.user.username).update(acked_at=now, ack_note=note)
     return JsonResponse({"ok": True})
 
 

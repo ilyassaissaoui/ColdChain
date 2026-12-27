@@ -5,7 +5,7 @@
 ## Architecture et étapes
 
 1. Le simulateur ou le NodeMCU transmet le même JSON par Wi-Fi à POST /post/. DRF contrôle la clé du capteur, la présence des deux nombres et l’humidité entre 0 et 100. Django date la réception, écrit dans SQLite et renvoie la ligne avec son identifiant. GET /list/ permet de la relire. L’heure de réception représente l’heure de mesure pour cet envoi immédiat.
-2. Dans la même transaction, Django applique les seuils et rattache la mesure à l’incident en cours. Un processus indépendant, « watch », vérifie les échéances toutes les cinq secondes. Après un arrêt il rattrape les niveaux dus au prochain contrôle. La date d’une notification est celle de son émission effective.
+2. Dans la même transaction, Django applique les seuils et rattache la mesure à l’incident en cours. Un processus indépendant, « watch », vérifie les échéances toutes les cinq secondes. Après un arrêt il rattrape les alertes dues au prochain contrôle. La date d’une notification est celle de son émission effective.
 3. React interroge Django toutes les cinq secondes. ApexCharts trace deux séries. L’opérateur consulte les mesures et le journal, signe ses interventions par sa session et exporte la période voulue. Les fichiers du frontend compilé sont déjà inclus pour une soutenance sans accès Internet après installation.
 
 **Choix du protocole.** Le document GI5 attribue trois points à la démonstration ESP8266 → POST HTTP → code 201 sur le moniteur série → GET. HTTP est donc utilisé pour le capteur et le simulateur. Ce parcours fonctionne sans broker. En cas d’exigence MQTT ultérieure, placer Mosquitto sur une machine persistante, et un abonné sur cette même machine qui valide chaque publication avant d’appeler le service d’acquisition. Cet adaptateur reste une évolution.
@@ -16,7 +16,7 @@
 |---|---|
 | Dht11 | Température, humidité, date UTC, incident facultatif. Les colonnes historiques temp, hum, dt restent compatibles avec la base fournie. |
 | Settings | Bornes des deux grandeurs et décalage de l’horloge de démonstration. |
-| User, Duty | Identifiants Django, rôle obligatoire (niveau 1, 2 ou 3) et téléphone. |
+| User, Duty | Comptes Django, rôle obligatoire (opérateur 1, 2, 3 ou administrateur) et téléphone. |
 | Sensor | Le nœud : identifiant, version du firmware, dernier message, état hors ligne ou défaillant. |
 | EventLog | Journal d’audit en lecture seule. |
 | Incident | Réfrigérateur, début, fin, dépassement initial avec ses bornes, maximum observé. Une contrainte SQLite limite à un incident ouvert. |
@@ -42,7 +42,7 @@ $env:COLD_DEMO = "1"
 .\.venv\Scripts\python.exe manage.py runserver 127.0.0.1:8000
 ~~~
 
-Recopier les trois identifiants et leurs mots de passe affichés à la création. La commande setup_monitor peut être relancée. Les comptes existants gardent leurs mots de passe. Pour en réinitialiser un dans la base choisie, utiliser « .\.venv\Scripts\python.exe manage.py changepassword operateur1 ».
+Recopier les quatre identifiants (admin, operateur1, operateur2, operateur3) et leurs mots de passe affichés à la création. La commande setup_monitor peut être relancée. Les comptes existants gardent leurs mots de passe. Pour en réinitialiser un dans la base choisie, utiliser « .\.venv\Scripts\python.exe manage.py changepassword operateur1 ».
 
 **Terminal B — preuve d’acquisition**
 
@@ -73,18 +73,18 @@ Se connecter comme operateur1. Prévoir cinq secondes pour chaque contrôle du s
 | Étape | Commande ou action | Preuve à montrer |
 |---|---|---|
 | 1 | Envoyer 5 °C / 52 % avec la commande précédente. | 201, même ligne dans GET, SQLite et les deux graphiques. Aucun incident sur une base neuve. |
-| 2 | .\.venv\Scripts\python.exe scripts\simulate.py 10 52 | Un incident ouvert. Alerte interne au niveau 1. |
+| 2 | .\.venv\Scripts\python.exe scripts\simulate.py 10 52 | Un incident ouvert. Alerte interne à l’opérateur 1. |
 | 3 | .\.venv\Scripts\python.exe manage.py advance 20 puis, séparément, .\.venv\Scripts\python.exe scripts\simulate.py 12 56 | Même identifiant d’incident, deux mesures liées, maximum 12 °C, deuxième rappel. |
-| 4 | Fermer l’onglet. Exécuter .\.venv\Scripts\python.exe manage.py advance 60 et attendre 6 secondes. | À la réouverture, niveau 2 ajouté après 4 rappels en l’absence de tableau de bord. |
-| 5 | .\.venv\Scripts\python.exe manage.py advance 80 puis attendre 6 secondes. | Niveau 3 ajouté après 8 rappels, trois destinataires horodatés. |
+| 4 | Fermer l’onglet. Exécuter .\.venv\Scripts\python.exe manage.py advance 60 et attendre 6 secondes. | À la réouverture, l’opérateur 2 a été alerté (plus d’une heure), en l’absence de tableau de bord. |
+| 5 | .\.venv\Scripts\python.exe manage.py advance 80 puis attendre 6 secondes. | Opérateur 3 alerté (plus de deux heures), trois destinataires horodatés. |
 | 6 | .\.venv\Scripts\python.exe manage.py advance 441 | Plus de 10 h hors plage. Incident rouge, réactifs compromis. Le nœud est aussi signalé hors ligne. |
-| 7 | Cliquer « Je prends en charge », saisir « Porte refermée et joint remplacé » puis Enregistrer. | Actions signées. L’incident reste ouvert : personne ne peut le clôturer. |
+| 7 | Ouvrir l’incident, saisir l’intervention « Porte refermée et joint remplacé » puis Enregistrer. | Intervention signée. L’incident reste ouvert et l’alerte continue : personne ne peut l’arrêter. |
 | 8 | .\.venv\Scripts\python.exe scripts\simulate.py 5 52, puis .\.venv\Scripts\python.exe scripts\simulate.py 11 52 | La première mesure termine l’incident automatiquement, la seconde en ouvre un deuxième. |
 | 9 | Choisir un début avant la première mesure et une fin après la dernière, cliquer Appliquer, puis Exporter CSV et Exporter Excel. | Même période et mêmes identifiants dans le tableau et les deux fichiers. L’heure de saisie est locale, les exports indiquent UTC. |
 
 Pour rejouer depuis zéro, arrêter A et C, renommer demo.sqlite3 en demo-session1.sqlite3, puis relancer migrate et setup_monitor en mode démo. L’ancienne démonstration reste disponible dans le fichier renommé.
 
-**Seuils et notifications.** Dans la section Administration du tableau de bord, l’administrateur gère les comptes, leurs rôles et les seuils. Valeurs de démonstration : température de 2 à 8 °C et humidité de 30 à 80 %, bornes incluses. Ces nombres ne qualifient aucun produit réel. Un dépassement sur une seule grandeur suffit. Le message est déposé dans le journal applicatif avec le nom du destinataire. Aucune preuve de lecture n’est déduite. La configuration Gmail et Telegram figure dans ALERTES.md. Le mode tp distribue chaque dépassement strict de 25 °C. Le mode incident distribue les niveaux d’escalade.
+**Seuils et notifications.** Dans la section Administration du tableau de bord, l’administrateur gère les comptes, leurs rôles et les seuils. Valeurs de démonstration : température de 2 à 8 °C et humidité de 30 à 80 %, bornes incluses. Ces nombres ne qualifient aucun produit réel. Un dépassement sur une seule grandeur suffit. Le message est déposé dans le journal applicatif avec le nom du destinataire. Aucune preuve de lecture n’est déduite. La configuration Gmail et Telegram figure dans ALERTES.md. Le mode tp distribue chaque dépassement strict de 25 °C. Le mode incident distribue l’alerte de chaque opérateur.
 
 ## Essai du NodeMCU avec le DHT11
 
@@ -112,7 +112,7 @@ $env:COLD_HOSTS = "127.0.0.1,localhost,192.168.1.20"
 
 4. Dans Arduino IDE, ajouter https://arduino.esp8266.com/stable/package_esp8266com_index.json aux URL du gestionnaire de cartes. Installer « esp8266 by ESP8266 Community », sélectionner NodeMCU 1.0 (ESP-12E Module) et le port USB. Installer « DHT sensor library » et « Adafruit Unified Sensor ». ESP8266WiFi et ESP8266HTTPClient sont livrées avec le support de carte.
 5. Ouvrir firmware/ColdChain/ColdChain.ino. Renseigner ssid, password et serverUrl avec la vraie IPv4 du PC, le port 8000 et /api/measurements/. Sur le LAN de TP, la clé par défaut est tp-local. Pour la changer, régler COLD_SENSOR_KEY côté A et B et sensorKey côté Arduino. Connecter carte et PC au même Wi-Fi 2,4 GHz. Autoriser le port 8000 sur le réseau privé Windows si nécessaire.
-6. Téléverser, ouvrir le moniteur série à 115200 bauds, puis réinitialiser la carte. Après la connexion et le démarrage du capteur, la première lecture est immédiate. Les tentatives d’envoi suivantes sont espacées de 20 minutes. Copier l’identifiant et les deux valeurs de la réponse 201, retrouver cette ligne dans /list/, puis la comparer à l’écran React. Une mesure ambiante peut légitimement déclencher un incident avec les bornes de démonstration.
+6. Téléverser, ouvrir le moniteur série à 115200 bauds, puis réinitialiser la carte. Après la connexion et le démarrage du capteur, la première lecture est immédiate. Les envois réguliers suivants sont espacés de 20 minutes ; un incident ou un retour à la normale est envoyé tout de suite (environ 20 secondes). Copier l’identifiant et les deux valeurs de la réponse 201, retrouver cette ligne dans /list/, puis la comparer à l’écran React. Une mesure ambiante peut légitimement déclencher un incident avec les bornes de démonstration.
 7. Si le moniteur indique une erreur de lecture, vérifier D1/GPIO5 et les inscriptions sur le module. Si le code vaut 403, vérifier la clé. Pour un code négatif, tester http://IP_DU_PC:8000/list/ depuis un téléphone sur le même Wi-Fi. Un HTTP 400 avec DisallowedHost indique que l’IPv4 doit être ajoutée à COLD_HOSTS avant de relancer A. L’acquisition actuelle ne rejoue pas les mesures perdues pendant une panne Wi-Fi.
 
 ## Détection d’un réchauffement inhabituel
@@ -146,7 +146,7 @@ Sources : https://help.pythonanywhere.com/pages/DeployExistingDjangoProject/ •
 | Étape | Vérifié dans l’environnement de réalisation | À vérifier sur votre installation |
 |---|---|---|
 | Acquisition | Simulateur via HTTP réel, réponse 201, puis lecture du même identifiant par GET et directement en SQLite. | Refaire sous PowerShell et avec la carte sur le Wi-Fi de la salle. |
-| Incidents | Deux mesures dans le même incident, trois destinataires sans doublons, rattrapage des niveaux par le processus indépendant sans onglet ouvert. | Laisser watch actif dans un terminal distinct. |
+| Incidents | Deux mesures dans le même incident, trois destinataires sans doublons, rattrapage des alertes par le processus indépendant sans onglet ouvert. | Laisser watch actif dans un terminal distinct. |
 | Interface | Connexion opérateur sous Chromium, rendu des deux graphiques, incident rouge à 601 minutes, maximum 12 °C, saisie d’une intervention puis clôture. Nouveau dépassement vérifié via HTTP. | Vérifier l’heure locale et les valeurs du capteur sur votre navigateur. |
 | Historique et analyse | Migration des sept mesures existantes. Tests de l’intervalle personnalisé, du contenu CSV et du classeur XLSX, et de la détection d’une hausse sur neuf températures. | Ouvrir les fichiers avec votre version d’Excel. |
 | Matériel et hébergement | Sketch et procédure préparés. | Compiler, téléverser et comparer deux acquisitions à 20 minutes d’intervalle. Déployer et tester sur le serveur retenu. |

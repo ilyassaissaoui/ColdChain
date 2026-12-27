@@ -2,6 +2,7 @@ import Constants from "expo-constants";
 import * as Device from "expo-device";
 import { Notifications, isExpoGo } from "./notifications";
 import { Platform } from "react-native";
+import { silencedUntil } from "./silence";
 
 export const ALARM_CHANNEL = "coldchain-alarm";
 export const CHAT_CHANNEL = "coldchain-chat";
@@ -35,9 +36,11 @@ export async function setupChannels() {
 export function installForegroundHandler() {
   if (!Notifications) return;
   Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false,
-    }),
+    handleNotification: async ({ request }) => {
+      const data = request.content.data;
+      const silenced = data?.kind === "alarm" && await silencedUntil(data.incident_id) > 0;
+      return { shouldShowBanner: true, shouldShowList: true, shouldPlaySound: !silenced, shouldSetBadge: false };
+    },
   });
 }
 

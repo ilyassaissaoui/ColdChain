@@ -21,6 +21,15 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 import os
 import secrets
+from datetime import timedelta
+
+# Sur le serveur, clés et réglages sont dans le fichier privé .env (créé par installer_pythonanywhere.py), lu par le site
+# et par les commandes manage.py. Une variable d'environnement déjà définie garde la priorité.
+if (BASE_DIR / ".env").exists():
+    for line in (BASE_DIR / ".env").read_text(encoding="utf-8").splitlines():
+        if "=" in line and not line.startswith("#"):
+            name, value = line.split("=", 1)
+            os.environ.setdefault(name.strip(), value.strip())
 
 DEBUG = os.environ.get("COLD_PRODUCTION") != "1"
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY")
@@ -49,9 +58,9 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
-    'DHT',
     'rest_framework',
-    'rest_framework.authtoken',
+    'rest_framework_simplejwt.token_blacklist',
+    'DHT',
 ]
 
 MIDDLEWARE = [
@@ -137,12 +146,27 @@ LANGUAGE_CODE = "fr"
 LOGIN_URL = "/login/"
 LOGIN_REDIRECT_URL = "/"
 LOGOUT_REDIRECT_URL = "/login/"
+AUTHENTICATION_BACKENDS = ["DHT.accounts.EmailBackend"]
+PASSWORD_RESET_TIMEOUT = 3600   # lien « mot de passe oublié » : 1 heure
+
+# Jetons de l'application téléphone. Le jeton d'accès est court ; le second le renouvelle et se prolonge à chaque usage.
+# L'ancien n'est pas annulé au renouvellement : si la réponse se perd en route, le téléphone d'astreinte reste connecté.
+SIMPLE_JWT = {
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=30),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=90),
+    "ROTATE_REFRESH_TOKENS": True,
+    "BLACKLIST_AFTER_ROTATION": False,
+    "CHECK_REVOKE_TOKEN": True,   # changer le mot de passe annule tous les jetons du compte
+}
 STATIC_ROOT = BASE_DIR / "staticfiles"
 if not DEBUG:
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
     # Derrière le proxy HTTPS de l'hébergeur : accepter l'origine https://<domaine> pour les POST du navigateur.
     CSRF_TRUSTED_ORIGINS = [f"https://{h}" for h in ALLOWED_HOSTS if "." in h and not h[0].isdigit()]
+    # Le serveur ne voit que l'adresse du proxy : les limites d'essais utilisent la dernière adresse de X-Forwarded-For,
+    # la seule que le proxy garantit (les précédentes peuvent être inventées par le client).
+    REST_FRAMEWORK = {"NUM_PROXIES": 1}
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # --- Alertes (Gmail / Telegram) -------------------------------------------
@@ -156,6 +180,8 @@ EMAIL_USE_TLS = True
 EMAIL_TIMEOUT = 8
 EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "")   # remplace Gmail ; EMAIL_HOST_USER reste l'adresse d'expéditeur
+BREVO_URL = "https://api.brevo.com/v3/smtp/email"
 ALERT_EMAIL_TO = os.environ.get("ALERT_EMAIL_TO", "")
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
@@ -174,12 +200,17 @@ EXPO_PUSH_URL = os.environ.get("EXPO_PUSH_URL", "https://exp.host/--/api/v2/push
 EXPO_ACCESS_TOKEN = os.environ.get("EXPO_ACCESS_TOKEN", "")      # facultatif (sécurité renforcée Expo)
 
 # --- Moteur d'incidents -------------------------------------------------------
-NOTIFY_EVERY_MINUTES = float(os.environ.get("NOTIFY_EVERY_MINUTES", "20"))     # rappel tant que non acquitté
-ESCALATE_AFTER = (4, 8)          # le niveau 2 s'ajoute après 4 rappels, le niveau 3 après 8
-RESUME_AFTER_MINUTES = 120       # reprise de l'escalade si l'incident dure encore après l'acquittement
+NOTIFY_EVERY_MINUTES = float(os.environ.get("NOTIFY_EVERY_MINUTES", "20"))     # rappel jusqu'au retour à la normale
+ESCALATE_EVERY_MINUTES = float(os.environ.get("ESCALATE_EVERY_MINUTES", "60"))   # délai avant l'opérateur suivant
 OFFLINE_AFTER_MINUTES = float(os.environ.get("OFFLINE_AFTER_MINUTES", "60"))   # nœud hors ligne sans message
 
 try:  # surcharges privées (identifiants, clés)
     from .local_settings import *  # noqa: F401,F403
 except ImportError:
     pass
+
+DEFAULT_FROM_EMAIL = EMAIL_HOST_USER or "coldchain@localhost"
+if BREVO_API_KEY:
+    EMAIL_BACKEND = "DHT.brevo.BrevoBackend"
+if DEBUG and not EMAIL_HOST_USER:   # sans compte Gmail, le lien « mot de passe oublié » s'affiche dans le terminal du serveur
+    EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"

@@ -5,7 +5,7 @@ export const number = value => value == null ? "—" : value.toLocaleString("fr-
 export const token = () => document.querySelector("[name=csrfmiddlewaretoken]").value;
 export const duration = minutes => Math.floor(minutes/60)+" h "+String(minutes%60).padStart(2,"0");
 
-const LABELS = {username:"Identifiant", email:"E-mail", phone:"Téléphone", role:"Rôle", password:"Mot de passe",
+const LABELS = {username:"Identifiant", email:"E-mail", phone:"Téléphone", role:"Rôle", password:"Mot de passe", current_password:"",
   temp_min:"Température minimale", temp_max:"Température maximale", hum_min:"Humidité minimale", hum_max:"Humidité maximale"};
 
 // Appel JSON ; en cas de refus, l'erreur reprend les messages du serveur, champ par champ.

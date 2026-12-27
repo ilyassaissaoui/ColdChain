@@ -4,7 +4,7 @@ from rest_framework import generics
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
-from .models import Dht11
+from .models import Dht11, Settings
 from .serializers import DHT11serialize, LegacySerializer
 from .services import run_cycle
 
@@ -28,6 +28,12 @@ class Dhtviews(generics.CreateAPIView):
     authentication_classes = []
     queryset = Dht11.objects.all()
     serializer_class = DHT11serialize
+
+    def create(self, request, *args, **kwargs):
+        """Joint les seuils à la réponse : le nœud sait ainsi quand envoyer sans attendre sa prochaine mesure régulière."""
+        response = super().create(request, *args, **kwargs)
+        response.data = {**response.data, "limits": Settings.objects.values("temp_min", "temp_max", "hum_min", "hum_max").get(pk=1)}
+        return response
 
 
 @api_view(["GET", "POST"])

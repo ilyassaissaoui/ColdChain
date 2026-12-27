@@ -1,1 +1,7 @@
-{% load static %}<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Connexion | Cold Chain</title><link rel="stylesheet" href="{% static 'coldchain/style.css' %}"></head><body><header><strong>Cold Chain</strong></header><main><section class="login"><h1>Connexion</h1><form method="post">{% csrf_token %}{{ form.as_p }}<button>Se connecter</button></form></section></main></body></html>
+{% extends "compte/base.html" %}{% block title %}Connexion{% endblock %}
+{% block content %}<h1>Connexion</h1>
+{% if limited %}<p role="alert">Trop d’essais. Réessayer plus tard.</p>{% endif %}
+{% if request.GET.modifie %}<p role="status">Mot de passe modifié. Vous pouvez vous connecter.</p>{% endif %}
+<form method="post">{% csrf_token %}{{ form.as_p }}<button class="primary">Se connecter</button></form>
+<p><a href="/mot-de-passe-oublie/">Mot de passe oublié ?</a></p>
+<p class="hint">Les comptes sont créés par l’administrateur.</p>{% endblock %}

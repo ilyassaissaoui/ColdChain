@@ -7,6 +7,9 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
   <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
   <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+  <!-- Reprise exacte de la sonnerie après « couper 20 min », comme un réveil. -->
+  <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+  <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
 
   <application>
     <!-- Priorité 0 : passe avant le service d'expo-notifications (-1), dont il hérite. -->
@@ -15,6 +18,7 @@
         <action android:name="com.google.firebase.MESSAGING_EVENT" />
       </intent-filter>
     </service>
+    <receiver android:name=".AlarmReceiver" android:exported="false" />
     <service android:name=".AlarmService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
     <activity
       android:name=".AlarmActivity"

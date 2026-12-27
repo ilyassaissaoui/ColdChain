@@ -1,28 +1,19 @@
-"""API utilisée par l'application téléphone (jeton) et par le tableau de bord (session)."""
-from django.contrib.auth import authenticate
+"""API utilisée par l'application téléphone (JWT) et par le tableau de bord (session)."""
 from django.core import signing
 from django.db import transaction
 from django.db.models import Count, Max, Q
-from rest_framework.authentication import SessionAuthentication, TokenAuthentication
-from rest_framework.authtoken.models import Token
-from rest_framework.decorators import api_view, authentication_classes, permission_classes, throttle_classes
+from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from rest_framework.throttling import AnonRateThrottle
 
 from .models import Alert, ChatMessage, Delivery, Device, Dht11, Duty, Incident, Settings
 import time
 
 from .notifications import ALARM_TTL, RECEIPT_SALT, queue_chat_push, receipt_token, reception, send_committed
-from .roles import is_admin, level_of
-from .services import acknowledge, clock, log
+from .roles import BOTH, is_admin, level_of
+from .services import clock, log
 
-BOTH = [TokenAuthentication, SessionAuthentication]
 PUSH_PREFIXES = ("ExponentPushToken[", "ExpoPushToken[")
-
-
-class LoginThrottle(AnonRateThrottle):
-    rate = "20/min"   # freine les essais de mots de passe
 
 
 def team_only(user):
@@ -32,22 +23,7 @@ def team_only(user):
 def alert_dict(alert):
     return {"id": alert.pk, "incident": alert.incident_id, "level": alert.level, "recipient": alert.recipient,
             "message": alert.message, "sent": alert.sent, "pushes": alert.pushes,
-            "rang_at": alert.rang_at, "seen_at": alert.seen_at, "acked_at": alert.acked_at,
-            "ack_note": alert.ack_note}
-
-
-@api_view(["POST"])
-@authentication_classes([])
-@permission_classes([])
-@throttle_classes([LoginThrottle])
-def login(request):
-    user = authenticate(username=request.data.get("username", ""), password=request.data.get("password", ""))
-    if not user or not user.is_active or not team_only(user):
-        return Response({"detail": "Identifiants invalides."}, status=400)
-    token, _ = Token.objects.get_or_create(user=user)
-    log("connexion", actor=user.username, target="application téléphone")
-    return Response({"token": token.key, "username": user.username, "level": level_of(user),
-                     "admin": is_admin(user)})
+            "rang_at": alert.rang_at, "seen_at": alert.seen_at}
 
 
 @api_view(["POST", "DELETE"])
@@ -94,9 +70,8 @@ def state(request):
     now = clock(Settings.objects.get(pk=1))
     latest = Dht11.objects.exclude(dt=None).exclude(temp=None).order_by("-dt", "-pk").first()
     incident = Incident.objects.filter(ended=None).first()
-    # L'acquittement d'un seul responsable arrête l'alarme de tous.
-    mine = Alert.objects.filter(recipient=request.user.username, acked_at=None,
-                                incident__ended=None, incident__acked_at=None)
+    # Une alerte reste active jusqu'à la fin de l'incident : l'opérateur ne peut pas l'arrêter.
+    mine = Alert.objects.filter(recipient=request.user.username, incident__ended=None)
     return Response({
         "now": now, "user": {"username": request.user.username, "level": level_of(request.user)},
         "latest": None if not latest else {
@@ -104,7 +79,7 @@ def state(request):
             "age_minutes": int((now - latest.dt).total_seconds() // 60)},
         "incident": None if not incident else {
             "id": incident.pk, "started": incident.started, "peak": incident.peak, "cause": incident.cause,
-            "kind": incident.kind, "acked_by": incident.acked_by,
+            "kind": incident.kind,
             "minutes": int((now - incident.started).total_seconds() // 60),
             "excursion_minutes": incident.excursion_minutes(now),
             "destroyed": incident.excursion_minutes(now) >= 600},
@@ -118,7 +93,7 @@ def state(request):
 def mark(alert, action, username, now):
     """Premier événement gagnant : un doublon réseau ne réécrit jamais l'heure d'origine."""
     rows = Alert.objects.filter(pk=alert.pk)
-    if rows.filter(rang_at=None).update(rang_at=now) and action == "ring":   # vue ou acquittée = forcément reçue
+    if rows.filter(rang_at=None).update(rang_at=now) and action == "ring":   # vue = forcément reçue
         log("alerte reçue", actor=username, target=f"incident #{alert.incident_id}", now=now)
     if action == "seen" and rows.filter(seen_at=None).update(seen_at=now):
         log("alerte ouverte", actor=username, target=f"incident #{alert.incident_id}", now=now)
@@ -131,7 +106,7 @@ def mark(alert, action, username, now):
 def receipt(request):
     """Accusé envoyé par le téléphone, même application fermée. La signature remplace la connexion.
 
-    La réponse dit s'il faut encore sonner : non dès que l'incident est pris en charge ou terminé.
+    La réponse dit s'il faut encore sonner : non dès que l'incident est terminé.
     """
     event = request.data.get("event")
     try:
@@ -143,7 +118,7 @@ def receipt(request):
         return Response({"detail": "Événement inconnu."}, status=400)
     if event != "check":
         mark(alert, event, alert.recipient, clock(Settings.objects.get(pk=1)))
-    return Response({"active": not (alert.acked_at or alert.incident.acked_at or alert.incident.ended)})
+    return Response({"active": alert.incident.ended is None})
 
 
 @api_view(["POST"])
@@ -151,8 +126,8 @@ def receipt(request):
 @permission_classes([IsAuthenticated])
 @transaction.atomic
 def alarm_event(request, pk, action):
-    """ring = le téléphone confirme la réception ; seen = alerte ouverte ; ack = acquittement (+ note)."""
-    if action not in ("ring", "seen", "ack"):
+    """ring = le téléphone confirme la réception ; seen = alerte ouverte. Aucune action n'arrête l'alerte."""
+    if action not in ("ring", "seen"):
         return Response({"detail": "Action inconnue."}, status=404)
     try:
         alert = Alert.objects.select_related("incident").get(pk=pk)
@@ -162,17 +137,12 @@ def alarm_event(request, pk, action):
         return Response({"detail": "Cette alerte est adressée à un autre opérateur."}, status=403)
     now = clock(Settings.objects.get(pk=1))
     mark(alert, action, request.user.username, now)
-    if action == "ack":
-        note = str(request.data.get("note", "")).strip()[:1000]
-        Alert.objects.filter(pk=pk, seen_at=None).update(seen_at=now)
-        Alert.objects.filter(pk=pk, acked_at=None).update(acked_at=now, ack_note=note)
-        acknowledge(alert.incident, request.user.username, now, note)
     alert.refresh_from_db()
     return Response(alert_dict(alert))
 
 
-def chat_dict(message, levels):
-    return {"id": message.pk, "author": message.author, "level": levels.get(message.author),
+def chat_dict(message, roles):
+    return {"id": message.pk, "author": message.author, "role": roles.get(message.author, ""),
             "text": message.text, "at": message.at}
 
 
@@ -183,7 +153,7 @@ def chat(request):
     """Conversation liée à un incident. Écriture possible uniquement pendant l'incident, lecture ensuite."""
     if not team_only(request.user):
         return Response({"detail": "Compte opérateur requis."}, status=403)
-    levels = {d.user.username: d.level for d in Duty.objects.select_related("user")}
+    roles = {d.user.username: d.get_level_display() for d in Duty.objects.select_related("user")}
     current = Incident.objects.filter(ended=None).first()
     if request.method == "POST":
         wanted = request.data.get("incident")
@@ -196,7 +166,7 @@ def chat(request):
             message = ChatMessage.objects.create(incident=current, author=request.user.username, text=text,
                                                  at=clock(Settings.objects.get(pk=1)))
             queue_chat_push(message, request.user)
-        return Response(chat_dict(message, levels), status=201)
+        return Response(chat_dict(message, roles), status=201)
     try:
         after = int(request.query_params.get("after", 0))
         incident = int(request.query_params["incident"]) if "incident" in request.query_params else current and current.pk
@@ -204,7 +174,7 @@ def chat(request):
         return Response({"detail": "Paramètre invalide."}, status=400)
     messages = list(ChatMessage.objects.filter(incident=incident, pk__gt=after).order_by("-pk")[:200])[::-1] if incident else []
     return Response({"incident": incident, "open": bool(current and current.pk == incident),
-                     "messages": [chat_dict(m, levels) for m in messages]})
+                     "messages": [chat_dict(m, roles) for m in messages]})
 
 
 @api_view(["GET"])

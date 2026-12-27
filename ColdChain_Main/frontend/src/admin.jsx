@@ -2,12 +2,15 @@
 import React, {useCallback, useEffect, useState} from "react";
 import {date, send} from "./common.jsx";
 
-const EMPTY = {username:"", first_name:"", last_name:"", email:"", phone:"", role:"", password:""};
+const EMPTY = {username:"", email:"", phone:"", role:"", password:""};
 
-function RoleSelect({roles, value, onChange, label}) {
+function RoleSelect({roles, value, onChange, label, username}) {
   return <select required aria-label={label} value={value} onChange={e=>onChange(e.target.value)}>
     <option value="" disabled>Choisir un rôle…</option>
-    {roles.map(r => <option key={r.value} value={r.value}>{r.label} (niveau {r.value})</option>)}
+    {roles.map(r => {
+      const taken = r.holder && r.holder !== username;   // une seule personne active par place d'opérateur
+      return <option key={r.value} value={r.value} disabled={taken}>{r.label}{taken ? " (attribué à "+r.holder+")" : ""}</option>;
+    })}
   </select>;
 }
 
@@ -22,18 +25,16 @@ function AccountRow({account, roles, changed}) {
     catch(e) { setError(e.message); }
   }
   if (!edit) return <tr className={account.active ? "" : "inactive"}>
-    <td><b>{account.username}</b><br/>{account.first_name} {account.last_name}</td>
+    <td><b>{account.role_label}</b><br/>{account.username}</td>
     <td>{account.email || "—"}<br/>{account.phone || "—"}</td>
-    <td>{account.role_label}<br/>{account.active ? "Actif" : "Désactivé"}</td>
-    <td><button onClick={() => setEdit({first_name:account.first_name, last_name:account.last_name, email:account.email,
+    <td>{account.active ? "Actif" : "Désactivé"}</td>
+    <td><button onClick={() => setEdit({email:account.email,
       phone:account.phone, role:account.role, active:account.active, password:""})}>Modifier</button></td></tr>;
   return <tr><td colSpan="4"><form className="fields" onSubmit={save}>
     <b>{account.username}</b>
-    <label>Prénom <input value={edit.first_name} onChange={e=>set("first_name",e.target.value)}/></label>
-    <label>Nom <input value={edit.last_name} onChange={e=>set("last_name",e.target.value)}/></label>
     <label>E-mail <input required type="email" value={edit.email} onChange={e=>set("email",e.target.value)}/></label>
     <label>Téléphone <input type="tel" value={edit.phone} onChange={e=>set("phone",e.target.value)}/></label>
-    <label>Rôle <RoleSelect label="Rôle" roles={roles} value={edit.role} onChange={v=>set("role",v)}/></label>
+    <label>Rôle <RoleSelect label="Rôle" username={account.username} roles={roles} value={edit.role} onChange={v=>set("role",v)}/></label>
     <label>Nouveau mot de passe <input type="password" autoComplete="new-password" placeholder="Inchangé" value={edit.password} onChange={e=>set("password",e.target.value)}/></label>
     <label className="check"><input type="checkbox" checked={edit.active} onChange={e=>set("active",e.target.checked)}/> Compte actif</label>
     <div><button className="primary">Enregistrer</button> <button type="button" onClick={()=>{setEdit(null);setError("");}}>Annuler</button></div>
@@ -55,15 +56,14 @@ export function Accounts() {
     } catch(e) { setError(e.message); }
   }
   return <section>
-    <div className="scroll"><table><thead><tr><th>Compte</th><th>Coordonnées</th><th>Rôle</th><th></th></tr></thead><tbody>
+    <p>Trois opérateurs, alertés dans l’ordre : l’opérateur 1 tout de suite, le 2 après une heure, le 3 après deux heures.</p>
+    <div className="scroll"><table><thead><tr><th>Compte</th><th>Coordonnées</th><th>État</th><th></th></tr></thead><tbody>
       {data.users.map(u => <AccountRow key={u.id} account={u} roles={data.roles} changed={load}/>)}
     </tbody></table></div>
     <h3 className="spaced">Créer un compte</h3>
     <form className="fields" onSubmit={create}>
       <label>Identifiant <input required maxLength="150" autoComplete="off" value={form.username} onChange={e=>set("username",e.target.value)}/></label>
       <label>Rôle <RoleSelect label="Rôle du nouveau compte" roles={data.roles} value={form.role} onChange={v=>set("role",v)}/></label>
-      <label>Prénom <input value={form.first_name} onChange={e=>set("first_name",e.target.value)}/></label>
-      <label>Nom <input value={form.last_name} onChange={e=>set("last_name",e.target.value)}/></label>
       <label>E-mail <input required type="email" value={form.email} onChange={e=>set("email",e.target.value)}/></label>
       <label>Téléphone <input type="tel" value={form.phone} onChange={e=>set("phone",e.target.value)}/></label>
       <label>Mot de passe <input required type="password" autoComplete="new-password" value={form.password} onChange={e=>set("password",e.target.value)}/></label>

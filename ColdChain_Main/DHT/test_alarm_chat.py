@@ -8,10 +8,10 @@ from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.core.management import call_command
 from django.test import TestCase, override_settings
-from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
 
-from .models import Action, Alert, ChatMessage, Delivery, Device, EventLog, Incident, Settings
+from .accounts import token_pair
+from .models import Alert, ChatMessage, Delivery, Device, EventLog, Incident, Settings
 from .notifications import reception
 from .services import ingest, run_cycle
 
@@ -56,7 +56,7 @@ class Base(TestCase):
     def setUpTestData(cls):
         call_command("setup_monitor", stdout=StringIO())
         cls.op1, cls.op2 = User.objects.get(username="operateur1"), User.objects.get(username="operateur2")
-        cls.admin = User.objects.get(username="admin")
+        cls.op3, cls.admin = User.objects.get(username="operateur3"), User.objects.get(username="admin")
 
     def setUp(self):
         cache.clear()
@@ -68,28 +68,11 @@ class Base(TestCase):
 
     def api(self, user):
         client = APIClient()
-        client.credentials(HTTP_AUTHORIZATION="Token " + Token.objects.get_or_create(user=user)[0].key)
+        client.credentials(HTTP_AUTHORIZATION="Bearer " + token_pair(user)["access"])
         return client
 
 
-class LoginAndDevices(Base):
-    def test_login_rules(self):
-        client = APIClient()
-        self.assertEqual(client.post("/api/auth/token/", {"username": "operateur1", "password": "faux"}).status_code, 400)
-        outsider = User.objects.create_user("visiteur", password="Visiteur-12345")
-        self.assertEqual(client.post("/api/auth/token/", {"username": "visiteur", "password": "Visiteur-12345"}).status_code, 400)
-        self.op1.set_password("Mot-de-passe-test-1")
-        self.op1.save()
-        response = client.post("/api/auth/token/", {"username": "operateur1", "password": "Mot-de-passe-test-1"})
-        self.assertEqual((response.status_code, response.json()["level"]), (200, 1))
-        self.assertTrue(Token.objects.filter(key=response.json()["token"], user=self.op1).exists())
-
-    def test_login_is_rate_limited(self):
-        client = APIClient()
-        codes = [client.post("/api/auth/token/", {"username": "x", "password": "y"}).status_code for _ in range(25)]
-        self.assertEqual(codes[0], 400)
-        self.assertIn(429, codes)
-
+class Devices(Base):
     def test_device_registration(self):
         client = self.api(self.op1)
         self.assertEqual(client.post("/api/devices/", {"token": "n-importe-quoi"}).status_code, 400)
@@ -138,38 +121,42 @@ class AlarmFlow(Base):
         self.assertEqual(len(phone.get("/api/state/").json()["alarms"]), 1)
 
         self.assertIsNotNone(phone.post(f"/api/alarms/{alert.pk}/seen/").json()["seen_at"])
-        done = phone.post(f"/api/alarms/{alert.pk}/ack/", {"note": "Porte restée ouverte, refermée."}).json()
-        self.assertIsNotNone(done["acked_at"])
-        self.assertEqual(done["ack_note"], "Porte restée ouverte, refermée.")
-        self.assertEqual(phone.get("/api/state/").json()["alarms"], [])
-        journal = Action.objects.get(incident=incident)
-        self.assertIn("Porte restée ouverte", journal.message)
-        self.assertFalse(journal.closed)
-        self.assertFalse(incident.refresh_from_db() or incident.ended)   # acquitter ne clôture pas l'incident
+        self.assertEqual(len(phone.get("/api/state/").json()["alarms"]), 1)   # vue ne veut pas dire arrêtée
+
+    def test_nobody_can_stop_the_alarm_only_the_temperature(self):
+        incident = ingest(10, 50).incident
+        alert = incident.alerts.get(level=1)
+        for user in (self.op1, self.admin):
+            self.assertEqual(self.api(user).post(f"/api/alarms/{alert.pk}/ack/", {"note": "x"}).status_code, 404)
+            self.client.force_login(user)
+            self.assertEqual(self.client.post(f"/incidents/{incident.pk}/ack/").status_code, 404)
+        self.assertEqual(len(self.api(self.op1).get("/api/state/").json()["alarms"]), 1)
+        ingest(5, 50)
+        self.assertEqual(self.api(self.op1).get("/api/state/").json()["alarms"], [])
 
     def test_only_the_recipient_or_admin_may_answer(self):
         alert = ingest(10, 50).incident.alerts.get(level=1)
-        self.assertEqual(self.api(self.op2).post(f"/api/alarms/{alert.pk}/ack/").status_code, 403)
-        self.assertEqual(APIClient().post(f"/api/alarms/{alert.pk}/ack/").status_code, 401)
+        self.assertEqual(self.api(self.op2).post(f"/api/alarms/{alert.pk}/seen/").status_code, 403)
+        self.assertEqual(APIClient().post(f"/api/alarms/{alert.pk}/seen/").status_code, 401)
         self.assertEqual(self.api(self.admin).post(f"/api/alarms/{alert.pk}/ring/").status_code, 200)
         self.assertEqual(self.api(self.op1).post(f"/api/alarms/{alert.pk}/inconnu/").status_code, 404)
-        self.assertEqual(self.api(self.op1).post("/api/alarms/9999/ack/").status_code, 404)
+        self.assertEqual(self.api(self.op1).post("/api/alarms/9999/seen/").status_code, 404)
 
     def later(self, minutes):
         Settings.objects.filter(pk=1).update(offset_minutes=minutes)
         run_cycle()
 
-    def test_reminders_repeat_every_20_minutes_until_acknowledged(self):
+    def test_reminders_repeat_every_20_minutes_even_once_seen(self):
         alert = ingest(10, 50).incident.alerts.get(level=1)
         self.later(19)
         self.assertEqual(len(self.expo.received), 1)
         self.later(20)
         self.assertEqual(len(self.expo.received), 2)
         self.assertEqual(self.expo.received[1]["data"]["attempt"], 2)
-        self.api(self.op1).post(f"/api/alarms/{alert.pk}/ack/")
-        self.later(60)
-        self.assertEqual(len(self.expo.received), 2)                       # acquittée : plus de rappel
-        self.assertEqual(Alert.objects.get(pk=alert.pk).pushes, 2)
+        self.api(self.op1).post(f"/api/alarms/{alert.pk}/seen/")
+        self.later(40)
+        self.assertEqual(len(self.expo.received), 3)
+        self.assertEqual(Alert.objects.get(pk=alert.pk).pushes, 3)
 
     def test_reminders_stop_when_temperature_is_back_to_normal(self):
         ingest(10, 50)
@@ -178,18 +165,23 @@ class AlarmFlow(Base):
         self.later(50)
         self.assertEqual(len(self.expo.received), 1)
 
-    def test_one_acknowledgement_silences_every_phone(self):
-        Device.objects.create(user=self.op2, token=TOKEN2)
-        incident = ingest(10, 50).incident
-        self.later(80)
-        self.assertEqual(len(self.api(self.op2).get("/api/state/").json()["alarms"]), 1)
-        self.api(self.op1).post(f"/api/alarms/{incident.alerts.get(level=1).pk}/ack/")
-        self.assertEqual(self.api(self.op2).get("/api/state/").json()["alarms"], [])
+    def test_the_first_operator_keeps_ringing_when_the_second_is_called(self):
+        ingest(10, 50)
+        alarms = lambda user: len(self.api(user).get("/api/state/").json()["alarms"])
+        self.later(59)
+        self.assertEqual((alarms(self.op1), alarms(self.op2), alarms(self.op3)), (1, 0, 0))
+        self.later(60)
+        self.assertEqual((alarms(self.op1), alarms(self.op2), alarms(self.op3)), (1, 1, 0))
+        self.later(120)
+        self.assertEqual((alarms(self.op1), alarms(self.op2), alarms(self.op3)), (1, 1, 1))
+        self.assertEqual(alarms(self.admin), 0)                            # l'administrateur n'est pas d'astreinte
+        ingest(5, 50)
+        self.assertEqual([alarms(u) for u in (self.op1, self.op2, self.op3)], [0, 0, 0])
 
     def test_escalation_pushes_the_next_operator_only_if_they_have_a_phone(self):
         Device.objects.create(user=self.op2, token=TOKEN2)
         incident = ingest(10, 50).incident
-        Settings.objects.filter(pk=1).update(offset_minutes=81)
+        Settings.objects.filter(pk=1).update(offset_minutes=61)
         run_cycle()
         recipients = sorted(m["to"] for m in self.expo.received)
         self.assertEqual(recipients, [TOKEN1, TOKEN1, TOKEN2])
@@ -218,7 +210,7 @@ class AlarmFlow(Base):
         row = self.client.get("/dashboard/").json()["incidents"][0]["alerts"][0]
         self.assertEqual(row["id"], alert.pk)
         self.assertIsNotNone(row["rang_at"])
-        self.assertIsNone(row["acked_at"])
+        self.assertIsNone(row["seen_at"])
 
 
 class TeamChat(Base):
@@ -244,7 +236,7 @@ class TeamChat(Base):
         one, two = self.api(self.op1), self.api(self.op2)
         self.assertEqual(one.get("/api/chat/").json()["messages"], [])
         sent = one.post("/api/chat/", {"text": "Je suis en route."})
-        self.assertEqual((sent.status_code, sent.json()["level"]), (201, 1))
+        self.assertEqual((sent.status_code, sent.json()["role"]), (201, "Opérateur 1"))
         seen = two.get("/api/chat/").json()["messages"]
         self.assertEqual([(m["author"], m["text"]) for m in seen], [("operateur1", "Je suis en route.")])
         two.post("/api/chat/", {"text": "Reçu, j'appelle le technicien."})
@@ -310,7 +302,7 @@ class RingingPhoneTests(TestCase):
         self.assertEqual((sent["priority"], sent["ttl"]), ("high", 24 * 3600))
         self.assertEqual((sent["data"]["kind"], sent["data"]["round"]), ("alarm", incident.notifications))
 
-    def test_ticks_go_from_sent_to_received_to_seen_to_acked(self, push):
+    def test_ticks_go_from_sent_to_received_to_seen(self, push):
         incident = self.open_incident()
         token = push.call_args.args[0][0]["data"]["receipt"]
         state = lambda: reception(Incident.objects.get(pk=incident.pk))[0]["state"]
@@ -324,6 +316,15 @@ class RingingPhoneTests(TestCase):
         self.assertEqual(EventLog.objects.filter(kind="alerte reçue").count(), 1)
         ingest(5, 50)
         self.assertEqual(self.phone(token, "ring").json(), {"active": False})   # reçu trop tard : ne plus sonner
+
+    def test_the_next_operators_are_announced_with_their_time(self, push):
+        incident = self.open_incident()
+        rows = reception(incident)
+        self.assertEqual([(r["role"], r["state"]) for r in rows],
+                         [("Opérateur 1", "sent"), ("Opérateur 2", "planned"), ("Opérateur 3", "planned")])
+        self.assertEqual([(r["at"] - incident.started).total_seconds() / 60 for r in rows[1:]], [60, 120])
+        ingest(5, 50)
+        self.assertEqual(len(reception(Incident.objects.get(pk=incident.pk))), 1)
 
     def test_seen_implies_received(self, push):
         incident = self.open_incident()

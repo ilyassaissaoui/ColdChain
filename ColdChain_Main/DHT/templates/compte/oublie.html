@@ -1,0 +1,8 @@
+{% extends "compte/base.html" %}{% block title %}Mot de passe oublié{% endblock %}
+{% block content %}<h1>Mot de passe oublié</h1>
+{% if limited %}<p role="alert">Trop d’essais. Réessayer plus tard.</p>{% endif %}
+{% if sent %}<p role="status">Si un compte utilise cette adresse, un e-mail vient d’être envoyé. Le lien est valable 1 heure.</p>
+<p class="hint">Rien reçu ? Vérifier les courriers indésirables, ou demander à l’administrateur de choisir un nouveau mot de passe.</p>
+{% else %}<p>Saisir l’adresse e-mail du compte pour recevoir un lien.</p>
+<form method="post">{% csrf_token %}{{ form.as_p }}<button class="primary">Envoyer le lien</button></form>{% endif %}
+<p><a href="/login/">← Connexion</a></p>{% endblock %}

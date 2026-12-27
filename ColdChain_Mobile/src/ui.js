@@ -17,5 +17,5 @@ export const styles = StyleSheet.create({
   buttonText: { color: "#fff", fontSize: 16, fontWeight: "700" },
   error: { color: colors.alarm, fontSize: 14 },
   tabs: { flexDirection: "row", backgroundColor: "#fff", borderTopWidth: 1, borderColor: colors.line },
-  tab: { flex: 1, padding: 14, alignItems: "center" },
+  tab: { flex: 1, paddingVertical: 14, paddingHorizontal: 4, alignItems: "center" },
 });

@@ -1,140 +1,111 @@
-# Déploiement sur PythonAnywhere
+# Mettre Cold Chain en ligne sur PythonAnywhere
 
-Ce document tient compte des limites d'hébergement relevées en novembre 2026 (sources en bas). Elles peuvent changer :
-vérifier la page https://www.pythonanywhere.com/pricing/ avant de choisir le compte.
+Limites relevées sur le site officiel en décembre 2026. `VOTRE_NOM` = votre nom d'utilisateur PythonAnywhere.
 
-## Ce qui peut tourner où
+## Ce que permet chaque compte
 
-| Composant | PythonAnywhere gratuit | PythonAnywhere payant (≈ 5–10 $/mois) |
+| | Gratuit | Developer (10 $/mois) |
 |---|---|---|
-| Django + React compilé (application WSGI) | Oui, 1 application sur `VOTRE_NOM.pythonanywhere.com` | Oui |
-| SQLite | Oui (petit volume) | Oui |
-| Réception capteur / simulateur par HTTP(S) | Oui | Oui |
-| Mosquitto (broker MQTT) | **Non** : pas de port TCP 1883 entrant | **Non** pour la même raison |
-| `manage.py watch` en permanence | **Non** (pas de tâche permanente) | Oui, 1 tâche permanente |
-| Envois sortants du serveur | Liste blanche : **Telegram (api.telegram.org) et le service push Expo (exp.host) y figurent** ; **Gmail SMTP n'y figure pas** | Sans restriction |
-| Vercel | Fichiers statiques seulement : ne convient ni à `watch` ni à un broker TCP | — |
+| Site, base SQLite, mesures du capteur | Oui | Oui |
+| Alarme sur téléphone (`exp.host`) et Telegram | Oui | Oui |
+| E-mails | Par **Brevo** (Gmail est bloqué) | Gmail ou Brevo |
+| Surveillance permanente (`watch`) | Non : réveil par cron-job.org (étape 5) | Oui, 1 tâche permanente |
+| MQTT (Mosquitto) | Non : le capteur envoie en HTTPS | Non |
+| Durée | À prolonger **chaque mois** dans l'onglet Web | Sans limite |
 
-Conséquences : l'application hébergée reçoit les mesures en **HTTP(S)**, l'escalade et les relances d'alarme ne reposent pas
-sur `watch` mais sur la route `/api/tick/`, et les alertes passent par l'application, le téléphone (push) et Telegram, pas par Gmail.
+## 1. Envoyer le projet
 
-## MQTT et hébergement en même temps : le pont
+1. Créer le compte sur https://www.pythonanywhere.com.
+2. Onglet **Files** → **Upload a file** → `ColdChain_PythonAnywhere.zip`.
+3. Onglet **Consoles** → **Bash**, puis :
 
-Pour montrer au professeur le TP MQTT **et** publier l'application, on garde Mosquitto sur votre PC et on relie les deux
-avec `scripts/mqtt_bridge.py` :
-
+~~~bash
+unzip -o ColdChain_PythonAnywhere.zip
+cd ColdChain
+python3.12 installer_pythonanywhere.py
 ~~~
-ESP8266 --MQTT--> Mosquitto (PC) --> mqtt_bridge.py --HTTPS--> VOTRE_NOM.pythonanywhere.com --> SQLite --> React / téléphone
-~~~
+
+La commande installe tout, crée la base et affiche **les 4 mots de passe (une seule fois : les noter)**, la clé du capteur
+et ce qu'il faut recopier à l'étape 2. Les clés secrètes sont tirées au hasard et gardées dans `ColdChain/.env`, à ne jamais partager.
+
+## 2. Créer le site
+
+Onglet **Web** → **Add a new web app** → **Manual configuration** (pas « Django ») → **Python 3.12**, puis recopier ce que la commande
+a affiché : Source code, Virtualenv, Static files et les 3 lignes du fichier WSGI. Activer **Force HTTPS**, puis **Reload**.
+
+Ouvrir `https://VOTRE_NOM.pythonanywhere.com` et se connecter avec `admin`.
+Page **Comptes** : donner à chaque compte son adresse e-mail ; elle sert à se connecter et à récupérer le mot de passe.
+
+## 3. Brancher le capteur
+
+`firmware/ColdChain/ColdChain.ino` est déjà réglé sur `https://tabibi.pythonanywhere.com`. Remplir `ssid`, `password` (Wi-Fi 2,4 GHz)
+et `sensorKey` (`COLD_SENSOR_KEY` dans `ColdChain/.env`), puis téléverser. Moniteur série à 115200 bauds : `HTTP 201` = mesure enregistrée.
+
+Essai sans la carte, depuis le PC (PowerShell). Attendu : la mesure avec son `id`, visible aussitôt sur le site.
 
 ~~~powershell
-Set-Location "$HOME\ColdChain-EHEIM"
-.\.venv\Scripts\python.exe scripts\mqtt_bridge.py --url https://VOTRE_NOM.pythonanywhere.com/post/ --key VOTRE_COLD_SENSOR_KEY
+Invoke-RestMethod https://VOTRE_NOM.pythonanywhere.com/api/measurements/ -Method Post -Headers @{ "X-Device-Key" = "LA_CLE_DU_CAPTEUR" } -ContentType "application/json" -Body '{"temperature":5,"humidity":52}'
 ~~~
-Attendu : `Pont actif • 127.0.0.1:1883 sensors/+/dht11  →  https://…` puis, à chaque mesure, `… → OK HTTP 201`.
-Le capteur ne doit utiliser qu'**un** des deux chemins (MQTT *ou* HTTP direct) : les deux en même temps enregistreraient chaque mesure deux fois.
-Si le serveur est injoignable, le pont réessaie 3 fois (2, 5, 10 s) puis écrit `PERDUE` : l'API n'accepte pas de date envoyée par le capteur,
-une mesure rejouée plus tard serait donc mal datée. Le PC et Mosquitto doivent rester allumés pendant la démonstration.
 
-## Escalade sans tâche permanente (compte gratuit)
+La même commande avec `"temperature":15` ouvre un incident ; avec `5`, elle le termine.
 
-`/api/tick/` exécute exactement ce que fait `watch` : vérifier que le nœud répond, faire avancer les rappels et l'escalade, puis envoyer les notifications.
-Un service de ping externe l'appelle chaque minute ; l'escalade, les relances de l'alarme du téléphone (toutes les 20 min tant que l'alerte n'est pas acquittée)
-et l'envoi des notifications fonctionnent donc même si personne n'ouvre le tableau de bord.
-Chaque niveau reste enregistré une seule fois (contrainte unique en base, déjà testée).
-
-1. Choisir une clé longue et aléatoire (`COLD_TICK_KEY`).
-2. Créer sur un service de ping gratuit (cron-job.org, UptimeRobot…) une requête chaque minute vers
-   `https://VOTRE_NOM.pythonanywhere.com/api/tick/` avec l'en-tête `X-Tick-Key: <clé>`.
-   Si le service ne permet pas d'en-tête personnalisé, utiliser `…/api/tick/?key=<clé>` (la clé apparaîtra dans les journaux).
-3. Réponse attendue : `{"ok":true,"deliveries_processed":0}`. Sans clé ou avec une mauvaise clé : HTTP 403.
-
-Limite à annoncer au professeur : si le service de ping est arrêté, une escalade due n'est émise qu'à la prochaine mesure
-du capteur (toutes les 20 min) ou au prochain ping. Avec un compte payant, remplacer le ping par une tâche permanente
-`python manage.py watch` (à tester : les variables d'environnement doivent être passées dans la commande de la tâche).
-
-## Installation (console Bash de PythonAnywhere)
+Historique simulé du 5 au 26 décembre 2026 : la température d'une pièce à Oujda, d'après la météo réelle, avec 19 incidents (matinées froides, journée chaude, air sec, câble, coupures) :
 
 ~~~bash
-cd ~
-# envoyer ColdChain_EHEIM.zip via l'onglet Files, puis :
-unzip ColdChain_EHEIM.zip -d ColdChain_EHEIM && cd ColdChain_EHEIM
-mkvirtualenv cold --python=python3.12      # Django 5.2 exige Python 3.10 ou plus récent
-pip install -r requirements.txt
+cd ~/ColdChain
+.venv/bin/python manage.py donnees_simulees
 ~~~
 
-Choisir 3 valeurs secrètes (ex. `python -c "import secrets; print(secrets.token_urlsafe(40))"`) et les ajouter
-**à la fin de `~/.bashrc`**, puis `source ~/.bashrc` (les commandes de gestion en ont besoin) :
+La commande règle aussi les seuils du site sur 15 à 25 °C et 35 à 70 % d'humidité (conservation à température ambiante) ; ils restent modifiables dans la page Seuils. Rien n'est envoyé aux opérateurs et l'incident réel en cours n'est pas touché. Chaque incident porte la mention « Incident simulé » et l'ajout est inscrit au journal. Relancer la commande remplace l'historique simulé ; `--retirer` l'enlève.
 
-~~~bash
-export COLD_PRODUCTION=1
-export DJANGO_SECRET_KEY='...'
-export COLD_SENSOR_KEY='...'          # même valeur dans le sketch (sensorKey) ou le simulateur
-export COLD_TICK_KEY='...'
-export COLD_HOSTS='VOTRE_NOM.pythonanywhere.com'
-~~~
+## 4. Brancher le téléphone
 
-~~~bash
-python manage.py migrate
-python manage.py setup_monitor         # recopier les 3 mots de passe affichés
-python manage.py collectstatic --noinput
-~~~
+Dans l'application, adresse du serveur : `https://VOTRE_NOM.pythonanywhere.com`. Le téléphone n'a plus besoin d'être sur le Wi-Fi du PC.
 
-**Onglet Web** : « Add a new web app » → Manual configuration → Python 3.12. Renseigner :
-- Source code et Working directory : `/home/VOTRE_NOM/ColdChain_EHEIM`
-- Virtualenv : `/home/VOTRE_NOM/.virtualenvs/cold`
-- Static files : URL `/static/` → dossier `/home/VOTRE_NOM/ColdChain_EHEIM/staticfiles`
-- Fichier WSGI : remplacer son contenu par
+## 5. Réveil chaque minute (obligatoire avec le compte gratuit)
 
-~~~python
-import os, sys
-path = '/home/VOTRE_NOM/ColdChain_EHEIM'
-if path not in sys.path:
-    sys.path.append(path)
-os.environ['COLD_PRODUCTION'] = '1'
-os.environ['DJANGO_SECRET_KEY'] = '...'
-os.environ['COLD_SENSOR_KEY'] = '...'
-os.environ['COLD_TICK_KEY'] = '...'
-os.environ['COLD_HOSTS'] = 'VOTRE_NOM.pythonanywhere.com'
-# facultatif : EMAIL_HOST_USER, EMAIL_HOST_PASSWORD, ALERT_EMAIL_TO, TELEGRAM_TOKEN, TELEGRAM_CHAT_ID
-os.environ['DJANGO_SETTINGS_MODULE'] = 'project.settings'
-from django.core.wsgi import get_wsgi_application
-application = get_wsgi_application()
-~~~
+L'opérateur 1 est alerté dès la mesure anormale, sans rien de plus. Mais **les opérateurs 2 et 3, les rappels, « nœud hors ligne »
+et les e-mails d'alerte** dépendent du temps qui passe : il faut réveiller le serveur chaque minute.
 
-Cliquer **Reload**. Sur un compte gratuit, penser à prolonger l'application depuis l'onglet Web : elle expire après un mois.
+Sur https://cron-job.org (gratuit) : nouvelle tâche, toutes les minutes, adresse `https://VOTRE_NOM.pythonanywhere.com/api/tick/`,
+et dans les en-têtes : `X-Tick-Key` = la clé affichée à l'étape 1. Réponse attendue : `{"ok":true,"deliveries_processed":0}` ; une mauvaise clé donne 403.
 
-## Vérifications à faire (depuis votre PC, PowerShell)
+Avec le compte Developer, remplacer cela par une tâche **Always-on** (onglet Tasks) :
+`/home/VOTRE_NOM/ColdChain/.venv/bin/python /home/VOTRE_NOM/ColdChain/manage.py watch`
 
-~~~powershell
-$h = @{ "X-Sensor-Key" = "VOTRE_COLD_SENSOR_KEY" }
-Invoke-RestMethod https://VOTRE_NOM.pythonanywhere.com/post/ -Method Post -Headers $h `
-  -ContentType "application/json" -Body '{"temperature":5,"humidity":52}'
-~~~
-Attendu : un objet avec `id`, `temperature` 5, `humidity` 52. Puis ouvrir `https://VOTRE_NOM.pythonanywhere.com/`,
-se connecter en `operateur1` et retrouver la même mesure. En production, `/list/` exige une connexion : c'est voulu.
+## 6. E-mails : mot de passe oublié et alertes
 
-Capteur : dans le sketch, `serverUrl = "https://VOTRE_NOM.pythonanywhere.com/post/"`, `USE_HTTPS 1`, `sensorKey` identique.
-Le sketch active `setInsecure()` (trafic chiffré, certificat non validé) : acceptable pour un TP, à signaler comme limite.
-Selon la configuration « Force HTTPS » de l'onglet Web, `http://` peut être redirigé ; avec HTTPS activé dans le sketch ce n'est pas un problème.
+Sans cette étape le reste fonctionne, mais « Mot de passe oublié » n'envoie rien ; l'administrateur peut toujours changer un mot de passe dans **Comptes**.
 
-Notifications : d'après la liste blanche des comptes gratuits, `api.telegram.org` et `exp.host` sont joignables, Gmail SMTP non.
-Vérification depuis une console PythonAnywhere : `curl -sS -o /dev/null -w "%{http_code}\n" https://exp.host` (une réponse HTTP, quelle qu'elle soit,
-prouve que la connexion sortante passe). Sans Gmail, les alertes restent visibles dans l'application et en base (hypothèse de départ du cahier),
-arrivent sur le téléphone (application Cold Chain, voir `ColdChain_Mobile/GUIDE.md`) et sur Telegram si configuré.
-Le service push Expo ne demande aucune variable d'environnement ; `EXPO_ACCESS_TOKEN` n'est utile que si vous activez la sécurité renforcée sur expo.dev.
+1. Créer un compte gratuit sur https://www.brevo.com, valider l'adresse d'expéditeur, créer une **clé API**.
+2. Onglet **Files** → `ColdChain/.env` : enlever les `#` et compléter `EMAIL_HOST_USER` (l'adresse validée) et `BREVO_API_KEY`.
+3. Onglet **Web** → **Reload**, puis essayer « Mot de passe oublié ? ».
 
-## Démonstration : horloge accélérée uniquement en local
+Telegram, facultatif : ajouter `TELEGRAM_TOKEN` et `TELEGRAM_CHAT_ID` dans le même fichier (voir `ALERTES.md`).
 
-L'horloge de démonstration (`COLD_DEMO=1`, commande `advance`) est volontairement désactivée en production.
-Le scénario d'escalade et des 10 h se montre donc **sur le PC** ; la version hébergée sert à montrer l'acquisition réelle
-(simulateur ou ESP), le tableau de bord, les graphiques, les exports et l'accès par plusieurs comptes.
+## Mettre à jour
 
-## Sources consultées
+Envoyer le nouveau zip, refaire les 3 commandes de l'étape 1, puis **Reload**. La base, les comptes et les clés sont gardés.
+Sauvegarde : onglet **Files**, télécharger `ColdChain/db.sqlite3`.
 
-- https://www.pythonanywhere.com/pricing/ (tâches permanentes, tâches planifiées, accès Internet sortant selon l'offre)
-- https://help.pythonanywhere.com/pages/FreeAccountsFeatures/ (limites du compte gratuit, expiration à un mois)
-- https://help.pythonanywhere.com/pages/DeployExistingDjangoProject/ et https://help.pythonanywhere.com/pages/AlwaysOnTasks/
-- https://www.pythonanywhere.com/whitelist/ (sites joignables depuis un compte gratuit)
-- Plusieurs sources secondaires divergent sur les tâches planifiées du compte gratuit (une tâche quotidienne ou aucune) :
-  ne pas en dépendre, d'où le choix du ping externe.
+## En cas de problème
+
+| Ce qu'on voit | Quoi faire |
+|---|---|
+| « Something went wrong » | Onglet Web → **Error log**, lire la dernière ligne |
+| Page sans couleurs | Vérifier Static files (`/static/`), puis Reload |
+| « Bad Request (400) » | `COLD_HOSTS` dans `.env` doit être l'adresse exacte du site, puis Reload |
+| Capteur : HTTP 403 | `sensorKey` différente de `COLD_SENSOR_KEY` dans `.env` |
+| L'opérateur 2 n'est jamais alerté | Vérifier la tâche cron-job.org (étape 5) |
+| L'e-mail n'arrive pas | Error log : « Brevo 401 » = clé refusée, « Brevo 400 » = expéditeur non validé |
+
+## À savoir pour la soutenance
+
+- L'horloge accélérée (`COLD_DEMO`, commandes `advance` et `demo_data`) ne marche que **sur le PC**. Le site en ligne démarre avec une base vide.
+- MQTT se montre sur le PC. Pour l'associer au site en ligne :
+  `python scripts\mqtt_bridge.py --url https://VOTRE_NOM.pythonanywhere.com/post/ --key LA_CLE_DU_CAPTEUR`. Le capteur utilise MQTT **ou** HTTPS, jamais les deux.
+- Le firmware chiffre les envois mais ne vérifie pas le certificat du serveur (`setInsecure`) : acceptable pour un TP, à signaler comme limite.
+
+Sources : [tarifs](https://www.pythonanywhere.com/pricing/), [compte gratuit](https://help.pythonanywhere.com/pages/FreeAccountsFeatures/),
+[sites autorisés](https://www.pythonanywhere.com/whitelist/), [versions de Python](https://help.pythonanywhere.com/pages/PythonVersions/),
+[adresse du client](https://help.pythonanywhere.com/pages/WebAppClientIPAddresses/).

@@ -57,10 +57,10 @@ class TickEndpointTests(TestCase):
     def test_escalation_happens_without_dashboard_or_watch(self):
         incident = ingest(10, 50).incident
         self.assertEqual(incident.alerts.count(), 1)
-        Settings.objects.filter(pk=1).update(offset_minutes=81)
+        Settings.objects.filter(pk=1).update(offset_minutes=61)
         self.client.get("/api/tick/", HTTP_X_TICK_KEY="secret-tick")
         self.assertEqual(incident.alerts.count(), 2)
-        Settings.objects.filter(pk=1).update(offset_minutes=161)
+        Settings.objects.filter(pk=1).update(offset_minutes=121)
         self.client.get("/api/tick/", HTTP_X_TICK_KEY="secret-tick")
         self.client.get("/api/tick/", HTTP_X_TICK_KEY="secret-tick")
         self.assertEqual(list(incident.alerts.order_by("level").values_list("level", flat=True)), [1, 2, 3])

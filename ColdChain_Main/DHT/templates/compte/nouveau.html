@@ -1,0 +1,5 @@
+{% extends "compte/base.html" %}{% block title %}Nouveau mot de passe{% endblock %}
+{% block content %}<h1>Nouveau mot de passe</h1>
+{% if validlink %}<form method="post">{% csrf_token %}{{ form.as_p }}<button class="primary">Enregistrer</button></form>
+{% else %}<p role="alert">Ce lien n’est plus valable : il a déjà servi ou il a expiré.</p>
+<p><a href="/mot-de-passe-oublie/">Demander un nouveau lien</a></p>{% endif %}{% endblock %}

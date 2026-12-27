@@ -9,3 +9,4 @@ demo*.sqlite3
 project/local_settings.py
 staticfiles/
 node_modules/
+.env

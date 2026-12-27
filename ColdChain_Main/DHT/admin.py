@@ -5,14 +5,14 @@ et chaque modification y est journalisée. Ils sont donc retirés d'ici pour qu'
 """
 from django.contrib import admin
 from django.contrib.auth.models import Group, User
-from rest_framework.authtoken.models import TokenProxy
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
 from .models import Delivery, Dht11, EventLog
 
 admin.site.unregister(User)
 admin.site.unregister(Group)
-if admin.site.is_registered(TokenProxy):
-    admin.site.unregister(TokenProxy)
+admin.site.unregister(OutstandingToken)   # contient les jetons de connexion
+admin.site.unregister(BlacklistedToken)
 
 
 class ReadOnlyAdmin(admin.ModelAdmin):

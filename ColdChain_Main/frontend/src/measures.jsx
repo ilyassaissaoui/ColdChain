@@ -51,10 +51,15 @@ export default function Measures({result, query, setQuery}) {
     if (start >= end) {setError("La fin doit suivre le début."); return;}
     setError(""); setQuery("?"+new URLSearchParams({start:start.toISOString(),end:end.toISOString()}));
   }
+  function lastDays(days) { setError(""); setQuery(days === 1 ? "" : "?days="+days); }
+  const days = query ? Number(new URLSearchParams(query).get("days")) : 1;   // 0 : dates choisies
   return <><h1>Mesures</h1>
-    <form className="period" onSubmit={selectPeriod}><label>Du <input required type="datetime-local" name="start"/></label> <label>au <input required type="datetime-local" name="end"/></label> <button className="primary">Appliquer</button> <button type="reset" onClick={()=>{setQuery("");setError("");}}>Dernières 24 h</button></form>
+    <form className="period" onSubmit={selectPeriod}><label>Du <input required type="datetime-local" name="start"/></label> <label>au <input required type="datetime-local" name="end"/></label> <button className="primary">Appliquer</button> {[[1,"24 h"],[7,"7 jours"],[30,"30 jours"]].map(([n,label]) => <button key={n} type="reset" aria-pressed={days === n} onClick={()=>lastDays(n)}>{label}</button>)}</form>
     {error && <p role="alert">{error}</p>}
-    <p>{query ? "Période choisie" : "Dernières 24 heures"} · <a href={"/export/csv/"+query}>Exporter CSV</a> · <a href={"/export/xlsx/"+query}>Exporter Excel</a></p>
+    <p>{days === 0 ? "Période choisie" : days === 1 ? "Dernières 24 heures" : days+" derniers jours"} · <a href={"/export/csv/"+query}>Exporter CSV</a> · <a href={"/export/xlsx/"+query}>Exporter Excel</a></p>
+    {!result.data.length && <p role="status"><b>Aucune mesure sur cette période.</b> {result.latest
+      ? <>La dernière date du {date(result.latest.date)}. {days !== 30 && <button type="button" onClick={()=>lastDays(30)}>Voir les 30 derniers jours</button>}</>
+      : "Le site n’a encore reçu aucune mesure : vérifier le capteur."}</p>}
     <Charts result={result}/>
     <p>Analyse de tendance · {result.trend}</p>
     <History rows={result.data}/></>;

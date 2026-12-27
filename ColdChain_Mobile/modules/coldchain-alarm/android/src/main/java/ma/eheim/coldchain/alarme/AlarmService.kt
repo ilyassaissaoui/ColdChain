@@ -13,13 +13,15 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.util.Log
 
 /**
- * Sonne en boucle, au volume maximal de l'alarme, jusqu'à ce que l'on coupe le son, que l'alerte soit prise en charge
- * par quelqu'un, ou au bout de 10 minutes (le serveur relance ensuite toutes les 20 minutes).
+ * Sonne en boucle, au volume maximal de l'alarme, jusqu'au retour à la normale. L'opérateur peut seulement la couper
+ * 20 minutes sur son téléphone (Alarm.silence).
+ * Sans nouvelles du serveur pendant 10 minutes, elle s'arrête ; le rappel suivant (toutes les 20 minutes) la relance.
  */
 class AlarmService : Service() {
   private val main = Handler(Looper.getMainLooper())
@@ -30,6 +32,7 @@ class AlarmService : Service() {
   private var volume: Int? = null
   private var payload: Payload? = null
   private var received = false
+  private var contact = 0L   // dernière réponse du serveur
 
   override fun onBind(intent: Intent?) = null
 
@@ -37,12 +40,20 @@ class AlarmService : Service() {
     thread = HandlerThread("coldchain-reseau").apply { start() }
     network = Handler(thread.looper)
     lock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
-      .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "coldchain:alarme").apply { acquire(RING_MS + 60_000) }
+      .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "coldchain:alarme").apply { setReferenceCounted(false); acquire(SILENT_SERVER_MS + 60_000) }
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    if (intent == null || intent.action == SILENCE) { Alarm.silenceFallback(this); finish(); return START_NOT_STICKY }
+    if (intent == null || intent.action == SILENCE) {   // seule une alarme d'essai se coupe à la main
+      if (ringing?.test != false) finish()
+      return START_NOT_STICKY
+    }
     val next = Payload.from(intent)
+    val real = ringing?.takeIf { !it.test }
+    if (next.test && real != null) {   // un essai ne remplace jamais une vraie alarme
+      foreground(Alarm.SERVICE_ID, Alarm.notification(this, real))
+      return START_NOT_STICKY
+    }
     if (next.late) foreground(Alarm.CHECK_ID, Alarm.checking(this)) else foreground(Alarm.SERVICE_ID, Alarm.notification(this, next))
     main.removeCallbacksAndMessages(null)
     network.removeCallbacksAndMessages(null)
@@ -66,11 +77,7 @@ class AlarmService : Service() {
     // Autre identifiant que la vérification : une notification simplement modifiée n'allumerait pas l'écran.
     if (next.late) foreground(Alarm.SERVICE_ID, Alarm.notification(this, next))
     if (next.test) Alarm.prefs(this).edit().putLong("tested", System.currentTimeMillis()).apply()
-    val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    try {
-      if (volume == null) volume = audio.getStreamVolume(AudioManager.STREAM_ALARM)
-      audio.setStreamVolume(AudioManager.STREAM_ALARM, audio.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0)
-    } catch (e: SecurityException) { Log.w(Alarm.TAG, "Volume non modifiable (Ne pas déranger)") }
+    raiseVolume()
     if (player == null) player = try {
       MediaPlayer().apply {
         setAudioAttributes(Alarm.alarmAudio())
@@ -81,8 +88,16 @@ class AlarmService : Service() {
       }
     } catch (e: Exception) { Log.e(Alarm.TAG, "Son impossible", e); null }
     vibrate()
-    main.postDelayed({ if (!next.test) Alarm.missed(this, next); finish() }, if (next.test) TEST_MS else RING_MS)
-    if (!next.test) follow(next)
+    if (next.test) main.postDelayed({ finish() }, TEST_MS)
+    else { contact = SystemClock.elapsedRealtime(); follow(next) }
+  }
+
+  private fun raiseVolume() {
+    val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    try {
+      if (volume == null) volume = audio.getStreamVolume(AudioManager.STREAM_ALARM)
+      audio.setStreamVolume(AudioManager.STREAM_ALARM, audio.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0)
+    } catch (e: SecurityException) { Log.w(Alarm.TAG, "Volume non modifiable (Ne pas déranger)") }
   }
 
   @Suppress("DEPRECATION")
@@ -97,9 +112,14 @@ class AlarmService : Service() {
   private fun follow(next: Payload) {
     network.post {
       val active = Alarm.receipt(this, next, if (received) "check" else "ring")
-      if (active != null) received = true
-      if (active == false) main.post { if (payload === next) finish() }
-      else network.postDelayed({ follow(next) }, POLL_MS)
+      if (active != null) { received = true; contact = SystemClock.elapsedRealtime() }
+      val lost = SystemClock.elapsedRealtime() - contact > SILENT_SERVER_MS
+      if (active == false || lost) main.post { if (payload === next) { if (lost) Alarm.missed(this, next); finish() } }
+      else {
+        lock?.acquire(SILENT_SERVER_MS + 60_000)
+        main.post { if (payload === next) raiseVolume() }   // le volume baissé à la main remonte
+        network.postDelayed({ follow(next) }, POLL_MS)
+      }
     }
   }
 
@@ -124,9 +144,9 @@ class AlarmService : Service() {
 
   companion object {
     const val SILENCE = "ma.eheim.coldchain.alarme.SILENCE"
-    private const val RING_MS = 10 * 60_000L
+    const val SILENT_SERVER_MS = 10 * 60_000L
     private const val TEST_MS = 30_000L
-    private const val POLL_MS = 10_000L
+    const val POLL_MS = 10_000L
 
     @Volatile var ringing: Payload? = null
     var onStopped: (() -> Unit)? = null   // l'écran d'alarme se ferme quand la sonnerie s'arrête

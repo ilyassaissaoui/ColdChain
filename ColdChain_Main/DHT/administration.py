@@ -5,13 +5,11 @@ from django.contrib.auth.validators import UnicodeUsernameValidator
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from rest_framework import serializers
-from rest_framework.authtoken.models import Token
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.response import Response
 
-from .mobile import BOTH
 from .models import Duty, EventLog, Settings
-from .roles import AdminOnly
+from .roles import BOTH, AdminOnly
 from .services import log
 
 PAGE = 50
@@ -20,8 +18,6 @@ PAGE = 50
 class AccountSerializer(serializers.Serializer):
     """Création et modification d'un compte. Le rôle est obligatoire à la création et ne peut jamais être vidé."""
     username = serializers.CharField(max_length=150, validators=[UnicodeUsernameValidator()])
-    first_name = serializers.CharField(max_length=150, allow_blank=True, required=False)
-    last_name = serializers.CharField(max_length=150, allow_blank=True, required=False)
     email = serializers.EmailField()
     phone = serializers.RegexField(r"^\+?[0-9 .\-]{6,30}$", allow_blank=True, required=False,
                                    error_messages={"invalid": "Numéro de téléphone invalide."})
@@ -43,6 +39,18 @@ class AccountSerializer(serializers.Serializer):
             raise serializers.ValidationError("Cette adresse est déjà utilisée.")
         return value
 
+    def validate(self, data):
+        """Un seul compte actif par place d'opérateur : c'est ce qui donne l'ordre d'alerte 1, 2, 3."""
+        user = self.instance
+        if "role" in data or "active" in data:
+            role = data.get("role", user.duty.level if user else None)
+            active = data.get("active", user.is_active if user else True)
+            holder = holders(exclude=user).get(role)
+            if active and role in Duty.OPERATORS and holder:
+                raise serializers.ValidationError({"role": f"{dict(Duty.ROLES)[role]} est déjà attribué à {holder}. "
+                                                           "Désactiver ce compte ou changer son rôle d'abord."})
+        return data
+
     def validate_password(self, value):
         try:
             validate_password(value, self.instance)
@@ -51,16 +59,20 @@ class AccountSerializer(serializers.Serializer):
         return value
 
 
+def holders(exclude=None):
+    """Compte actif de chaque place d'opérateur."""
+    duties = Duty.objects.select_related("user").filter(level__in=Duty.OPERATORS, user__is_active=True)
+    return {d.level: d.user.username for d in duties if d.user != exclude}
+
+
 def account_dict(user):
-    return {"id": user.pk, "username": user.username, "first_name": user.first_name, "last_name": user.last_name,
-            "email": user.email, "phone": user.duty.phone, "role": user.duty.level,
+    return {"id": user.pk, "username": user.username, "email": user.email, "phone": user.duty.phone, "role": user.duty.level,
             "role_label": user.duty.get_level_display(), "active": user.is_active}
 
 
 def apply(user, data):
-    for field in ("first_name", "last_name", "email"):
-        if field in data:
-            setattr(user, field, data[field])
+    if "email" in data:
+        user.email = data["email"]
     if "active" in data:
         user.is_active = data["active"]
     if "password" in data:
@@ -76,9 +88,10 @@ def apply(user, data):
 @transaction.atomic
 def users(request):
     if request.method == "GET":
+        taken = holders()
         rows = User.objects.exclude(duty=None).select_related("duty").order_by("duty__level", "username")
         return Response({"users": [account_dict(u) for u in rows],
-                         "roles": [{"value": value, "label": text} for value, text in Duty.ROLES]})
+                         "roles": [{"value": value, "label": text, "holder": taken.get(value)} for value, text in Duty.ROLES]})
     form = AccountSerializer(data=request.data)
     form.is_valid(raise_exception=True)
     data = form.validated_data
@@ -110,8 +123,7 @@ def user_detail(request, pk):
     user.duty.level = data.get("role", user.duty.level)
     user.duty.phone = data.get("phone", user.duty.phone)
     user.duty.save()
-    if data.get("active") is False or "password" in data:
-        Token.objects.filter(user=user).delete()   # déconnecte aussi l'application téléphone
+    # Désactiver un compte ou changer son mot de passe annule aussitôt les jetons de son application téléphone.
     after = account_dict(user)
     changes = {k: [before[k], after[k]] for k in after if after[k] != before[k] and k != "role"}
     if "password" in data:

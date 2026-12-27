@@ -28,7 +28,7 @@ export default function CheckTab({ api, registration, testedAt, onTestSound }) {
   if (report?.expoGo) return <ScrollView contentContainerStyle={styles.pad}>
     <View style={styles.card}>
       <Text style={styles.title}>Mode Expo Go</Text>
-      <Text style={styles.text}>Dans Expo Go, la sonnerie retentit en boucle tant que l'application est ouverte et qu'une alerte n'est pas acquittée. Les notifications écran verrouillé demandent l'application construite (voir GUIDE).</Text>
+      <Text style={styles.text}>Dans Expo Go, la sonnerie retentit en boucle tant que l'application est ouverte, jusqu'au retour à la normale. Les notifications écran verrouillé demandent l'application construite (voir GUIDE).</Text>
       <Text style={styles.label}>Gardez l'écran allumé et le volume levé (sur iPhone, le commutateur silencieux n'empêche pas la sonnerie de l'application).</Text>
     </View>
     <Pressable style={styles.button} onPress={onTestSound}><Text style={styles.buttonText}>Tester la sonnerie</Text></Pressable>
@@ -62,7 +62,7 @@ export default function CheckTab({ api, registration, testedAt, onTestSound }) {
       <Text style={styles.text}>2. « Ne pas déranger » : laisser les alarmes autorisées (réglage normal d'Android).</Text>
       <Text style={styles.text}>3. Ne pas utiliser « Forcer l'arrêt » : Android bloque alors toute alerte jusqu'à la prochaine ouverture.</Text>
       <Text style={styles.text}>4. Téléphone complètement éteint ou sans réseau : il ne peut pas sonner. L'alerte arrive à son retour si elle est toujours en cours, et l'équipe voit qu'elle n'a pas été reçue.</Text>
-      <Text style={styles.label}>Si personne n'acquitte, le serveur relance toutes les 20 minutes, puis prévient aussi le supérieur après 4 rappels et l'administrateur après 8.</Text>
+      <Text style={styles.label}>L'alerte dure jusqu'au retour à la normale : l'opérateur 1 est prévenu tout de suite, l'opérateur 2 après une heure, l'opérateur 3 après deux heures.</Text>
     </View>
   </ScrollView>;
 }

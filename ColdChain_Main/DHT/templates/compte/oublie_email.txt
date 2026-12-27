@@ -1,0 +1,8 @@
+{% autoescape off %}Bonjour {{ user.duty.get_level_display }},
+
+Vous avez demandé un nouveau mot de passe pour Cold Chain. Ouvrez ce lien dans l'heure pour le choisir :
+
+{{ protocol }}://{{ domain }}{% url 'nouveau-mot-de-passe' uidb64=uid token=token %}
+
+Si vous n'avez rien demandé, ignorez ce message : votre mot de passe ne change pas.
+{% endautoescape %}

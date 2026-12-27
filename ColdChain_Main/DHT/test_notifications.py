@@ -51,7 +51,7 @@ class ExternalAlertsTests(TestCase):
         Settings.objects.filter(pk=1).update(offset_minutes=165)
         tick()
         tick()
-        self.assertEqual(Delivery.objects.count(),8)      # 1er rappel : niveau 1 ; 9e rappel : niveaux 1, 2 et 3
+        self.assertEqual(Delivery.objects.count(),8)      # 1er rappel : opérateur 1 ; après 2 h : les trois
         self.assertEqual(list(Delivery.objects.filter(channel="Telegram").order_by("pk").values_list("address",flat=True)),
                          ["1","1","2","3"])
 

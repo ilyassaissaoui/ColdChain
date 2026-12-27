@@ -21,55 +21,53 @@ from DHT import services
 from DHT.models import Action, Alert, ChatMessage, Delivery, Dht11, Duty, EventLog, Incident, Sensor, Settings
 
 STEP = timedelta(minutes=20)
-NODE = {"device_id": "FRIGO-LAB-01", "firmware": "1.1.0"}
+NODE = {"device_id": "FRIGO-LAB-01", "firmware": "1.2.0"}
 
-# Personnes fictives. Les adresses example.com n'existent pas (domaine réservé aux exemples).
-PEOPLE = [
-    ("admin", 3, "Nadia", "Berrada"), ("operateur1", 1, "Sara", "Alami"), ("operateur2", 2, "Karim", "Bennani"),
-    ("y.idrissi", 1, "Youssef", "Idrissi"), ("l.tazi", 2, "Leïla", "Tazi"),
-]
+# Les adresses example.com n'existent pas (domaine réservé aux exemples).
+PEOPLE = [("admin", Duty.ADMIN), ("operateur1", 1), ("operateur2", 2), ("operateur3", 3)]
+OLD_PEOPLE = ("y.idrissi", "l.tazi")   # comptes fictifs d'une version précédente de cette démonstration
 
 # (jours avant aujourd'hui, heure, mesures, événements)
 # mesures : une valeur toutes les 20 min, (température, humidité), "panne" ou None (nœud muet)
 # événements : (minutes après le début, action, compte, texte)
 STORY = [
     (27, 9, [(8.9, 58), (9.8, 61), (8.4, 57)], [
-        (6, "ack", "operateur1", "Porte trouvée entrouverte."),
+        (6, "seen", "operateur1", ""),
         (9, "chat", "operateur1", "La porte était mal fermée, je viens de la refermer."),
         (12, "chat", "operateur2", "Merci. Surveille la prochaine mesure."),
-        (75, "note", "operateur1", "Porte refermée, joint nettoyé.")]),
+        (55, "note", "operateur1", "Porte refermée, joint nettoyé.")]),
     (23, 15, [(4.9, 84), (5.1, 86), (4.8, 83)], [
-        (25, "ack", "y.idrissi", "Condensation visible, je vérifie le bac."),
-        (70, "note", "y.idrissi", "Bac de dégivrage vidé.")]),
+        (25, "seen", "operateur1", ""),
+        (55, "note", "operateur1", "Condensation visible, bac de dégivrage vidé.")]),
     (19, 2, [None] * 6 + [(9.6, 62), (9.1, 60), (8.5, 58)], [
         (95, "chat", "operateur1", "Plus de mesures depuis 2 h, coupure de courant dans l'aile B ?"),
         (99, "chat", "operateur2", "Oui, confirmé par la sécurité. Je passe sur place."),
-        (125, "ack", "operateur2", "Courant rétabli, le frigo redescend."),
-        (190, "note", "operateur2", "Coupure de courant de l'aile B. Frigo reparti normalement.")]),
+        (125, "seen", "operateur1", ""),
+        (170, "note", "operateur2", "Coupure de courant de l'aile B. Frigo reparti normalement.")]),
     (16, 22, [(8.6 + min(i, 14) * .32, 60 + i % 5) for i in range(33)], [
-        (170, "chat", "l.tazi", "Je reçois l'alerte. Quelqu'un est sur place ?"),
+        (170, "seen", "operateur3", ""),
+        (172, "chat", "operateur3", "Je reçois l'alerte. Quelqu'un est sur place ?"),
         (400, "chat", "admin", "Personne ne répond, j'appelle le technicien d'astreinte."),
-        (420, "ack", "admin", "Technicien appelé."),
-        (520, "chat", "l.tazi", "Compresseur en panne, le technicien le remplace."),
+        (520, "chat", "operateur3", "Compresseur en panne, le technicien le remplace."),
         (640, "chat", "admin", "Plus de 10 h hors plage : les réactifs sont à jeter."),
-        (700, "note", "admin", "Compresseur remplacé. Lot de réactifs détruit et recommandé.")]),
+        (655, "note", "admin", "Compresseur remplacé. Lot de réactifs détruit et recommandé.")]),
     (12, 11, ["panne", "panne"], [
-        (15, "ack", "operateur1", "Câble du capteur débranché."),
-        (45, "note", "operateur1", "Capteur rebranché et fixé.")]),
+        (15, "seen", "operateur1", ""),
+        (35, "note", "operateur1", "Câble du capteur débranché, rebranché et fixé.")]),
     (8, 1, [(8.3 + min(i, 8) * .35, 57 + i % 4) for i in range(17)], [
-        (95, "ack", "operateur2", "Je me déplace."),
+        (95, "seen", "operateur2", ""),
         (130, "chat", "operateur2", "Dégivrage bloqué, je le relance à la main."),
-        (240, "chat", "operateur1", "La température baisse chez moi aussi ?"),
+        (240, "chat", "operateur1", "La température baisse ?"),
         (250, "chat", "operateur2", "Pas encore, je reste sur place."),
-        (360, "note", "operateur2", "Cycle de dégivrage relancé, contrôle prévu demain.")]),
+        (330, "note", "operateur2", "Cycle de dégivrage relancé, contrôle prévu demain.")]),
     (4, 14, [(1.6, 49), (1.2, 48)], [
-        (10, "ack", "y.idrissi", "Thermostat réglé trop bas."),
-        (50, "note", "y.idrissi", "Consigne remontée d'un cran.")]),
+        (10, "seen", "operateur1", ""),
+        (35, "note", "operateur1", "Thermostat réglé trop bas, consigne remontée d'un cran.")]),
 ]
-# Incident encore ouvert à la fin : il permet d'essayer la prise en charge et la conversation.
-CURRENT = [(8.7, 57), (9.3, 58), (9.6, 60)]
+# Incident encore ouvert à la fin, depuis un peu plus d'une heure : opérateurs 1 et 2 alertés, opérateur 3 à venir.
+CURRENT = [(8.7, 57), (9.3, 58), (9.6, 60), (9.8, 60)]
 CURRENT_CHAT = [(24, "operateur1", "Alerte reçue, je vais voir le frigo."),
-                (29, "operateur2", "D'accord, tiens-moi au courant.")]
+                (52, "operateur1", "La porte ferme bien, j'attends la prochaine mesure.")]
 
 
 class Command(BaseCommand):
@@ -124,14 +122,18 @@ class Command(BaseCommand):
         Sensor.objects.update_or_create(pk=1, defaults={**NODE, "last_seen": None, "offline": False, "sensor_ok": True})
 
     def people(self):
-        for i, (username, level, first, last) in enumerate(PEOPLE):
+        for user in User.objects.filter(username__in=OLD_PEOPLE, email__endswith="@example.com"):
+            Duty.objects.filter(user=user).delete()
+            user.delete()
+        for i, (username, level) in enumerate(PEOPLE):
             user, created = User.objects.get_or_create(username=username)
             if created:   # l'administrateur choisira un mot de passe dans la page Comptes
                 user.set_unusable_password()
-            user.first_name, user.last_name = user.first_name or first, user.last_name or last
+            user.first_name = user.last_name = ""
             user.email = user.email or f"{username}@example.com"
             user.save()
-            duty, _ = Duty.objects.get_or_create(user=user, defaults={"level": level})
+            duty = Duty.objects.filter(user=user).first() or Duty(user=user)
+            duty.level = level
             duty.phone = duty.phone or f"+212 500 00 00 {i + 1:02d}"
             duty.save()
 
@@ -143,8 +145,8 @@ class Command(BaseCommand):
     def fake_push(self, alert, incident):
         alert.pushes += 1
         alert.last_push = self.now
-        # Pendant l'incident en cours, le téléphone de y.idrissi est « éteint » : l'alerte est envoyée mais pas reçue.
-        if alert.recipient != "y.idrissi" or timezone.now() - self.now > timedelta(days=1):
+        # Pendant l'incident en cours, le téléphone de operateur2 est « éteint » : l'alerte est envoyée mais pas reçue.
+        if alert.recipient != "operateur2" or timezone.now() - self.now > timedelta(days=1):
             alert.rang_at = alert.rang_at or self.now + timedelta(seconds=4)
         alert.save()
         self.delivery(f"push-{alert.pk}-0-{alert.pushes}", "Push", alert.recipient, "téléphone fictif", alert.message, incident)
@@ -210,9 +212,9 @@ class Command(BaseCommand):
             services.log("seuils modifiés", actor=who, target="réfrigérateur 1", now=at, changements={"hum_max": [75, 80]})
             return
         incident = Incident.objects.filter(started__lte=at).order_by("-started", "-pk").first()
-        if action == "ack":
-            Alert.objects.filter(incident=incident, recipient=who).update(seen_at=at, acked_at=at, ack_note=text)
-            services.acknowledge(incident, who, at, text)
+        if action == "seen":
+            Alert.objects.filter(incident=incident, recipient=who).update(seen_at=at)
+            services.log("alerte ouverte", actor=who, target=services.label(incident), now=at)
         elif action == "chat":
             ChatMessage.objects.create(incident=incident, author=who, text=text, at=at)
         else:

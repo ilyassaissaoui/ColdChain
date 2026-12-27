@@ -58,7 +58,7 @@ function Conversation({ api, username, incident, onBack }) {
       {messages.map((m) => {
         const mine = m.author === username;
         return <View key={m.id} style={[styles.card, { alignSelf: mine ? "flex-end" : "flex-start", maxWidth: "85%", backgroundColor: mine ? "#dcefe9" : "#fff" }]}>
-          <Text style={styles.label}>{m.author}{m.level ? ` · niveau ${m.level}` : ""} · {when(m.at)}</Text>
+          <Text style={styles.label}>{m.role || m.author} · {when(m.at)}</Text>
           <Text style={styles.text}>{m.text}</Text>
         </View>;
       })}

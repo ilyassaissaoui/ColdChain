@@ -50,13 +50,10 @@ class Incident(models.Model):
     # Excursion : seule la température compte pour la règle des 10 h.
     excursion_from = models.DateTimeField(null=True)
     milestone = models.PositiveSmallIntegerField(default=0)   # dernier palier franchi : 5, 8 ou 10 h
-    # Escalade
-    level = models.PositiveSmallIntegerField(default=1)
-    escalation_from = models.DateTimeField(null=True)         # début du cycle d'escalade en cours
-    rounds = models.PositiveIntegerField(default=0)           # rang du dernier rappel de ce cycle
+    # Alerte : personne ne l'arrête, elle dure jusqu'au retour à la normale
+    level = models.PositiveSmallIntegerField(default=1)       # dernier opérateur alerté (1, 2 ou 3)
+    rounds = models.PositiveIntegerField(default=0)           # rang du dernier rappel
     notifications = models.PositiveIntegerField(default=0)    # total des rappels émis
-    acked_by = models.CharField(max_length=150, blank=True)
-    acked_at = models.DateTimeField(null=True)
 
     def excursion_minutes(self, now):
         if not self.excursion_from:
@@ -69,16 +66,17 @@ class Incident(models.Model):
 
 
 class Duty(models.Model):
-    """Rôle d'un compte. Il fixe à la fois ses droits et son niveau d'alerte ; tout compte en a exactement un."""
-    ADMIN = 3
-    ROLES = [(1, "Responsable frigo"), (2, "Supérieur"), (3, "Administrateur")]
+    """Rôle d'un compte : l'administrateur, ou l'un des trois opérateurs, alertés dans l'ordre 1, 2, 3."""
+    OPERATORS = (1, 2, 3)
+    ADMIN = 4
+    ROLES = [(1, "Opérateur 1"), (2, "Opérateur 2"), (3, "Opérateur 3"), (ADMIN, "Administrateur")]
 
     level = models.PositiveSmallIntegerField(choices=ROLES)
     user = models.OneToOneField("auth.User", on_delete=models.PROTECT)
     phone = models.CharField(max_length=30, blank=True)
 
     def __str__(self):
-        return f"{self.get_level_display()} (niveau {self.level}) • {self.user}"
+        return f"{self.get_level_display()} • {self.user}"
 
 
 class Alert(models.Model):
@@ -92,8 +90,6 @@ class Alert(models.Model):
     last_push = models.DateTimeField(null=True, blank=True)       # heure réelle du dernier envoi
     rang_at = models.DateTimeField(null=True, blank=True)         # le téléphone a confirmé la réception
     seen_at = models.DateTimeField(null=True, blank=True)         # l'opérateur a ouvert l'alerte
-    acked_at = models.DateTimeField(null=True, blank=True)        # l'opérateur a acquitté
-    ack_note = models.TextField(blank=True)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["incident", "level", "recipient"],

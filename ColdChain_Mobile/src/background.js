@@ -3,12 +3,13 @@
 // la réception reste simplement « non confirmée » côté serveur, sans autre conséquence.
 import { alertIdFrom } from "./alarm.mjs";
 import { createApi } from "./api.mjs";
-import { loadSession } from "./storage";
+import { loadSession, saveSession } from "./storage";
 
 export async function reportRing(payload) {
   const id = alertIdFrom(payload);
   if (id === null) return;
   const session = await loadSession();
   if (!session) return;
-  try { await createApi({ baseUrl: session.server, token: session.token }).ring(id); } catch { /* réessayé à l'ouverture */ }
+  const onTokens = (tokens) => saveSession({ ...session, tokens });
+  try { await createApi({ baseUrl: session.server, tokens: session.tokens, onTokens }).ring(id); } catch { /* réessayé à l'ouverture */ }
 }

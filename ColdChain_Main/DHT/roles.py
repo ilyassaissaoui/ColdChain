@@ -1,12 +1,17 @@
-"""Rôles : 1 responsable frigo, 2 supérieur, 3 administrateur. Un compte sans rôle n'a accès à rien."""
+"""Rôles : opérateurs 1, 2 et 3, administrateur. Un compte sans rôle n'a accès à rien."""
 from functools import wraps
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.forms import AuthenticationForm
 from django.core.exceptions import ValidationError
 from django.http import JsonResponse
+from rest_framework.authentication import SessionAuthentication
 from rest_framework.permissions import BasePermission
+from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from .models import Duty
+
+
+BOTH = [JWTAuthentication, SessionAuthentication]   # application téléphone (JWT) et site web (session)
 
 
 def level_of(user):
@@ -34,6 +39,10 @@ class AdminOnly(BasePermission):
 
 
 class RoleAuthenticationForm(AuthenticationForm):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["username"].label = "E-mail (ou identifiant)"
+
     def confirm_login_allowed(self, user):
         super().confirm_login_allowed(user)
         if level_of(user) is None:

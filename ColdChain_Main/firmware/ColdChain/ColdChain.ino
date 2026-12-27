@@ -11,21 +11,21 @@
 // ---------- À RENSEIGNER ----------
 const char* ssid      = "NOM_DU_WIFI_2_4GHZ";
 const char* password  = "MOT_DE_PASSE_WIFI";
-// PC local :        "http://192.168.X.X:8000/api/measurements/"   (IPv4 du PC, voir ipconfig)
-// PythonAnywhere :  "https://VOTRE_NOM.pythonanywhere.com/api/measurements/"  (+ USE_HTTPS 1 ci-dessous)
-const char* serverUrl = "http://192.168.1.20:8000/api/measurements/";
-const char* sensorKey = "tp-local";   // doit être identique à COLD_SENSOR_KEY côté Django
+// Site en ligne :   "https://tabibi.pythonanywhere.com/api/measurements/"   avec USE_HTTPS 1
+// PC local :        "http://192.168.X.X:8000/api/measurements/"   (IPv4 du PC, voir ipconfig)   avec USE_HTTPS 0 et la clé "tp-local"
+const char* serverUrl = "https://tabibi.pythonanywhere.com/api/measurements/";
+const char* sensorKey = "CLE_DU_CAPTEUR";   // PythonAnywhere → Files → ColdChain/.env → COLD_SENSOR_KEY
 
 const char* deviceId  = "FRIGO-LAB-01";   // nom du boîtier affiché par le serveur
-#define FIRMWARE_VERSION "1.1.0"
+#define FIRMWARE_VERSION "1.2.1"
 
-#define USE_HTTPS 0   // 1 pour une URL https:// (PythonAnywhere)
+#define USE_HTTPS 1   // 1 pour une adresse https:// (site en ligne), 0 pour http:// (PC)
 
-// Cadence normale du cahier des charges : une mesure toutes les 20 minutes.
-// Pour un essai rapide au banc, remplacer temporairement par 30UL * 1000UL.
+// Mesure régulière du cahier des charges : un envoi toutes les 20 minutes.
 const unsigned long interval = 20UL * 60UL * 1000UL;
-const int maxAttempts = 3;                         // essais d'envoi par cycle, puis attente du cycle suivant
-const unsigned long retryDelay = 10UL * 1000UL;    // pause entre deux essais
+// Entre deux envois, le boîtier relit le capteur toutes les 10 secondes. Si l'état change (début d'un problème,
+// problème différent, retour à la normale), il envoie tout de suite : l'alerte part en 20 secondes environ.
+const unsigned long readEvery = 10UL * 1000UL;
 const int maxReadings = 3;                         // lectures du DHT11 avant de le déclarer défaillant
 // ----------------------------------
 
@@ -34,8 +34,13 @@ const int maxReadings = 3;                         // lectures du DHT11 avant de
 #endif
 
 DHT sensor(D1, DHT11);
-unsigned long lastAttempt = 0;
-unsigned long nextDelay = 0;     // 0 : première mesure immédiate après la connexion
+unsigned long lastRead = 0;
+unsigned long lastRegular = 0;
+int previousState = -1;   // état à la lecture précédente
+int sentState = -1;       // dernier état reçu par le serveur ; -1 : rien n'a encore été envoyé
+
+// Seuils : ceux du serveur, joints à chacune de ses réponses. Ces valeurs ne servent qu'avant la première.
+float tempMin = 2, tempMax = 8, humMin = 30, humMax = 80;
 
 void setup() {
   Serial.begin(115200);
@@ -48,7 +53,12 @@ void setup() {
   Serial.print("\nConnecté, IP ESP8266 : ");
   Serial.println(WiFi.localIP());
   delay(2000);   // le DHT11 a besoin de ~1 s après la mise sous tension
-  lastAttempt = millis();
+}
+
+// Lit un nombre dans la réponse JSON du serveur ; garde l'ancienne valeur s'il n'y est pas.
+void readLimit(const String& body, const char* name, float& value) {
+  int at = body.indexOf(String("\"") + name + "\":");
+  if (at >= 0) value = body.substring(at + strlen(name) + 3).toFloat();
 }
 
 // Envoie le message une fois. 201 attendu ; 403 = mauvaise clé ; négatif = serveur injoignable.
@@ -61,25 +71,40 @@ int post(const String& payload) {
 #endif
   HTTPClient http;
   int code = -1;
+  http.setTimeout(20000);   // le site en ligne peut mettre plusieurs secondes à répondre s'il était au repos
   if (http.begin(client, serverUrl)) {
     http.addHeader("Content-Type", "application/json");
     http.addHeader("X-Device-Key", sensorKey);
     code = http.POST(payload);
     Serial.printf("HTTP %d\n", code);
-    if (code > 0) Serial.println(http.getString());
+    if (code > 0) {
+      String body = http.getString();
+      Serial.println(body);
+      if (code == 201) {
+        readLimit(body, "temp_min", tempMin);
+        readLimit(body, "temp_max", tempMax);
+        readLimit(body, "hum_min", humMin);
+        readLimit(body, "hum_max", humMax);
+      }
+    }
     http.end();
   }
   return code;
 }
 
+// 0 : normal. Sinon un chiffre par problème : froid 1, chaud 2, sec 4, humide 8, capteur 16.
+int stateOf(float temperature, float humidity, bool sensorOk) {
+  if (!sensorOk) return 16;
+  return (temperature < tempMin ? 1 : 0) + (temperature > tempMax ? 2 : 0)
+       + (humidity < humMin ? 4 : 0) + (humidity > humMax ? 8 : 0);
+}
+
 void loop() {
-  // Le Wi-Fi se reconnecte seul (setAutoReconnect) ; l'envoi attend simplement son retour.
-  if (WiFi.status() != WL_CONNECTED || millis() - lastAttempt < nextDelay) {
+  if (previousState != -1 && millis() - lastRead < readEvery) {
     delay(100);
     return;
   }
-  lastAttempt = millis();
-  nextDelay = interval;   // réussite ou échec, le prochain cycle reste à 20 minutes
+  lastRead = millis();
 
   float temperature = NAN, humidity = NAN;
   for (int i = 0; i < maxReadings && (isnan(temperature) || isnan(humidity)); i++) {
@@ -88,6 +113,13 @@ void loop() {
     humidity = sensor.readHumidity();
   }
   bool sensorOk = !isnan(temperature) && !isnan(humidity);
+  int state = stateOf(temperature, humidity, sensorOk);
+  bool confirmed = state == previousState;   // deux lectures identiques : une valeur isolée ne déclenche rien
+  previousState = state;
+  bool regular = sentState == -1 || millis() - lastRegular >= interval;
+  bool changed = confirmed && state != sentState;
+  if (!regular && !changed) return;
+
   if (!sensorOk) Serial.println("Lecture DHT11 impossible, signalée au serveur : vérifier le câblage (DATA sur D1/GPIO5)");
 
   String payload = String("{\"device_id\":\"") + deviceId + "\""
@@ -97,9 +129,9 @@ void loop() {
     + ",\"firmware\":\"" FIRMWARE_VERSION "\"}";
   Serial.println(payload);
 
-  for (int attempt = 1; attempt <= maxAttempts; attempt++) {
-    if (post(payload) == 201) return;
-    Serial.printf("Essai %d/%d échoué\n", attempt, maxAttempts);
-    if (attempt < maxAttempts) delay(retryDelay);
+  // Wi-Fi coupé (il se reconnecte seul) ou serveur injoignable : nouvel essai à la lecture suivante, dans 10 secondes.
+  if (WiFi.status() == WL_CONNECTED && post(payload) == 201) {
+    sentState = state;
+    if (regular) lastRegular = millis();
   }
 }

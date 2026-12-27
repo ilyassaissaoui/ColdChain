@@ -5,6 +5,7 @@ import {Accounts, Events, Thresholds} from "./admin.jsx";
 import {Link, date, duration, number, usePath} from "./common.jsx";
 import {IncidentList, IncidentPage, IncidentTable} from "./incidents.jsx";
 import Measures, {Charts} from "./measures.jsx";
+import Profile from "./profile.jsx";
 
 const STATUS = {normal:"Normal", alert:"Alerte", offline:"Hors ligne", sensor:"Capteur défaillant"};
 const PAGES = [["/","Vue d’ensemble"],["/mesures/","Mesures"],["/incidents/","Incidents"]];
@@ -23,7 +24,7 @@ function Overview({result}) {
 
 function App() {
   const path = usePath();
-  const [query,setQuery] = useState(""), [result,setResult] = useState(null), [error,setError] = useState("");
+  const [query,setQuery] = useState("?days=30"), [result,setResult] = useState(null), [error,setError] = useState("");
   const [revision,setRevision] = useState(0);
   const period = path === "/mesures/" ? query : "";   // la période choisie ne concerne que la page Mesures
   useEffect(() => {
@@ -37,13 +38,13 @@ function App() {
         if (!controller.signal.aborted) {setResult(data); setError("");}
       } catch(e) {if (!controller.signal.aborted) setError(e.message);}
     }
-    load(); const timer = setInterval(load, 5000);
+    load(); const timer = setInterval(load, period ? 15000 : 5000);   // une longue période est lourde à relire
     return () => {clearInterval(timer); controller.abort();};
   }, [period,revision]);
 
-  const pages = result?.level === 3 ? [...PAGES, ...ADMIN_PAGES] : PAGES;
+  const pages = result?.admin ? [...PAGES, ...ADMIN_PAGES] : PAGES;
   const incident = path.match(/^\/incidents\/(\d+)\/$/);
-  const current = pages.find(([to]) => to === path) || (incident && PAGES[2]);
+  const current = [...pages, ["/profil/","Mon profil"]].find(([to]) => to === path) || (incident && PAGES[2]);
   useEffect(() => { document.title = (incident ? "Incident #"+incident[1] : current ? current[1] : "Cold Chain")+" | Cold Chain"; }, [path,current]);
   if (!result) return <>{error ? <p role="alert">{error}</p> : <p>Chargement…</p>}</>;
 
@@ -51,14 +52,15 @@ function App() {
   return <><nav className="pages" aria-label="Pages">{pages.map(([to,label]) =>
       <Link key={to} to={to} aria-current={current && current[0] === to ? "page" : undefined}>{label}{to === "/incidents/" && running && <span className="dot" title="Incident en cours"/>}</Link>)}</nav>
     {error && <p role="alert">{error}</p>}
-    {running && !(incident && Number(incident[1]) === running.id) && <div className="banner" role="status"><span><b>Incident #{running.id} en cours</b> · {running.kind_label} · depuis {duration(running.minutes)}{running.acked_by && " · pris en charge par "+running.acked_by}</span>
+    {running && !(incident && Number(incident[1]) === running.id) && <div className="banner" role="status"><span><b>Incident #{running.id} en cours</b> · {running.kind_label} · depuis {duration(running.minutes)}</span>
       <Link to={"/incidents/"+running.id+"/"}>Ouvrir l’incident</Link></div>}
     {result.sensor?.offline && <p role="alert">Le nœud n’envoie plus de mesures depuis le {date(result.sensor.last_seen)}.</p>}
     {path === "/" && <Overview result={result}/>}
     {path === "/mesures/" && <Measures result={result} query={query} setQuery={setQuery}/>}
     {path === "/incidents/" && <IncidentList/>}
     {incident && <IncidentPage key={incident[1]} id={Number(incident[1])} user={result.user}/>}
-    {result.level === 3 && <>
+    {path === "/profil/" && <Profile/>}
+    {result.admin && <>
       {path === "/comptes/" && <><h1>Comptes</h1><Accounts/></>}
       {path === "/seuils/" && <><h1>Seuils</h1><Thresholds refresh={() => setRevision(r => r+1)}/></>}
       {path === "/journal/" && <><h1>Journal d’événements</h1><Events/></>}</>}

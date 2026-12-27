@@ -30,7 +30,15 @@ class ColdchainAlarmModule : Module() {
       Alarm.trigger(context, Payload(true, "TEST alarme Cold Chain", "Alarme d'essai : elle s'arrête seule après 30 secondes."))
     }
 
-    Function("stop") { Alarm.stop(context) }
+    /** Incident terminé ou déconnexion. */
+    Function("stop") { Alarm.forgetSilence(context); Alarm.stop(context) }
+
+    /** Coupe la sonnerie de ce téléphone pendant 20 minutes ; renvoie l'heure de reprise. */
+    Function("silence") { incident: Int, round: Int, receipt: String, text: String ->
+      Alarm.silence(context, Payload(false, "ALARME Cold Chain • incident #$incident", text, incident, round, receipt)).toDouble()
+    }
+
+    Function("silencedUntil") { incident: Int -> Alarm.silencedUntil(context, incident).toDouble() }
 
     Function("status") {
       val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager

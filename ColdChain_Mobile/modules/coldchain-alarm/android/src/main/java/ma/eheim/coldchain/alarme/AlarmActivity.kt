@@ -14,7 +14,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 
-/** Écran d'alarme, affiché par-dessus l'écran verrouillé. Prendre en charge se fait dans l'application, connecté. */
+/** Écran d'alarme, affiché par-dessus l'écran verrouillé. Une vraie alarme ne s'arrête qu'au retour à la normale ; on peut seulement la couper 20 min sur ce téléphone. */
 class AlarmActivity : Activity() {
   override fun onCreate(state: Bundle?) {
     super.onCreate(state)
@@ -51,8 +51,18 @@ class AlarmActivity : Activity() {
       setPadding((24 * dp).toInt(), (24 * dp).toInt(), (24 * dp).toInt(), (24 * dp).toInt())
       addView(text(payload.heading, 26f, true))
       addView(text(payload.text, 18f))
-      if (!payload.test) addView(button("Ouvrir l'alerte") { open(payload) })
-      addView(button("Couper le son") { Alarm.stop(this@AlarmActivity); finish() })
+      if (payload.test) addView(button("Couper le son") { Alarm.stop(this@AlarmActivity); finish() })
+      else {
+        addView(text("La sonnerie s'arrête toute seule au retour à la normale.", 16f))
+        addView(button(Alarm.SILENCE_LABEL) {
+          val app = applicationContext
+          Alarm.silence(app, payload)
+          Thread { Alarm.receipt(app, payload, "seen") }.start()
+          finish()
+        })
+        addView(text("Sur ce téléphone seulement. Elle reprend ensuite si l'incident dure encore.", 14f).apply { setPadding(0, (8 * dp).toInt(), 0, (20 * dp).toInt()) })
+        addView(button("Ouvrir l'alerte") { open(payload) })
+      }
     })
   }
 
@@ -61,7 +71,6 @@ class AlarmActivity : Activity() {
     Thread { Alarm.receipt(app, payload, "seen") }.start()
     (getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).let { if (Build.VERSION.SDK_INT >= 26) it.requestDismissKeyguard(this, null) }
     packageManager.getLaunchIntentForPackage(packageName)?.let { startActivity(it) }
-    Alarm.stop(this)
-    finish()
+    finish()   // la sonnerie continue
   }
 }

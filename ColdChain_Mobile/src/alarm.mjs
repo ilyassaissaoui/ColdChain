@@ -2,6 +2,13 @@
 
 export const hasActiveAlarm = (state) => Array.isArray(state?.alarms) && state.alarms.length > 0;
 
+// « Je suis réveillé » : silence de ce téléphone, pour un seul incident. Renvoie l'heure de reprise, 0 si la sonnerie n'est pas coupée.
+export const SILENCE_MS = 20 * 60_000;
+export function mutedUntil(record, incident, now = Date.now()) {
+  const left = record?.incident === incident ? record.until - now : 0;
+  return left > 0 && left <= SILENCE_MS ? record.until : 0;   // plus long que prévu = heure du téléphone reculée : on sonne
+}
+
 // Données jointes à une notification, quelle que soit la forme exacte livrée par le système :
 // objet direct, notification complète, ou chaîne JSON (« dataString » / « body » d'Expo).
 export function alertIdFrom(payload) {
@@ -25,13 +32,14 @@ export function alertIdFrom(payload) {
 
 // Coches de réception, comme dans une messagerie. `missing` : la personne n'a pas encore été atteinte.
 const RECEPTION = {
-  acked: ["✓✓", "Prise en charge", "#1b7fc4"], seen: ["✓✓", "Vue", "#1b7fc4"], received: ["✓✓", "Reçue par le téléphone", "#6b7f79"],
+  seen: ["✓✓", "Vue", "#1b7fc4"], received: ["✓✓", "Reçue par le téléphone", "#6b7f79"],
   sent: ["✓", "Envoyée, pas encore reçue"], sending: ["…", "Envoi en cours"],
   failed: ["✗", "Échec de l'envoi"], none: ["✗", "Aucun téléphone enregistré"],
+  planned: ["◷", "Sera alerté si l'incident dure encore", "#6b7f79"],
 };
-export function describeReception(row) {
+export function describeReception(row, time = String) {
   const [tick, text, color] = RECEPTION[row.state] || ["?", row.state];
-  return { tick, text, color: color || "#c0392b", missing: !color };
+  return { tick, text: color ? `${text} · ${time(row.at)}` : text, color: color || "#c0392b", missing: !color };
 }
 
 // "ok" | "alarm" | "destroyed" — pilote la couleur de l'écran.

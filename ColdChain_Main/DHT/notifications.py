@@ -1,6 +1,7 @@
 import json
 import smtplib
 import ssl
+from datetime import timedelta
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -31,7 +32,7 @@ def queue_messages(mode, duty, event, incident, message):
     elif mode == "tp" and not NotificationRoute.objects.exists():
         targets = []
 
-        if settings.EMAIL_HOST_USER and settings.EMAIL_HOST_PASSWORD and settings.ALERT_EMAIL_TO:
+        if settings.EMAIL_HOST_USER and (settings.EMAIL_HOST_PASSWORD or settings.BREVO_API_KEY) and settings.ALERT_EMAIL_TO:
             targets.append(("Gmail", settings.ALERT_EMAIL_TO))
 
         if settings.TELEGRAM_TOKEN and settings.TELEGRAM_CHAT_ID:
@@ -226,18 +227,20 @@ def queue_chat_push(message, author_user):
     return count
 
 
+ROLE_NAMES = dict(Duty.ROLES)
+
+
 def reception(incident):
     """Où en est l'alerte pour chaque destinataire, comme les coches d'une messagerie.
 
-    acked > seen > received > sent > sending > failed > none (aucun téléphone enregistré).
+    seen > received > sent > sending > failed > none (aucun téléphone enregistré).
     « received » est annoncé par le téléphone lui-même ; « sent » veut seulement dire que le service push l'a acceptée.
+    Les opérateurs suivants sont « planned » : `at` est l'heure de leur alerte si rien ne rentre dans l'ordre d'ici là.
     """
     phones = {d.user.username: d for d in Duty.objects.select_related("user")}
     rows = []
     for alert in incident.alerts.order_by("level", "pk"):
-        if alert.acked_at:
-            state, at = "acked", alert.acked_at
-        elif alert.seen_at:
+        if alert.seen_at:
             state, at = "seen", alert.seen_at
         elif alert.rang_at:
             state, at = "received", alert.rang_at
@@ -248,6 +251,13 @@ def reception(incident):
                      else "failed" if last == {"à vérifier"} else "sending")
             at = alert.sent
         duty = phones.get(alert.recipient)
-        rows.append({"alert": alert.pk, "recipient": alert.recipient, "level": alert.level, "state": state, "at": at,
-                     "name": duty.user.get_full_name() if duty else "", "phone": duty.phone if duty else ""})
+        rows.append({"alert": alert.pk, "recipient": alert.recipient, "role": ROLE_NAMES.get(alert.level, ""),
+                     "state": state, "at": at, "phone": duty.phone if duty else ""})
+    if incident.ended:
+        return rows
+    for duty in sorted(phones.values(), key=lambda d: d.level):
+        if incident.level < duty.level < Duty.ADMIN and duty.user.is_active:
+            rows.append({"alert": None, "recipient": duty.user.username, "role": duty.get_level_display(), "state": "planned",
+                         "at": incident.started + timedelta(minutes=settings.ESCALATE_EVERY_MINUTES * (duty.level - 1)),
+                         "phone": duty.phone})
     return rows

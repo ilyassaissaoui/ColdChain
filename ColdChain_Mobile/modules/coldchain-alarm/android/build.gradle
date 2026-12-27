@@ -16,5 +16,5 @@ android {
 
 dependencies {
   implementation project(':expo-notifications')
-  implementation 'com.google.firebase:firebase-messaging:25.0.1'   // même version qu'expo-notifications 57
+  implementation 'com.google.firebase:firebase-messaging:25.0.1'   // même version qu'expo-notifications 58
 }
